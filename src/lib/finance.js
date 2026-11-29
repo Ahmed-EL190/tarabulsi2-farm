@@ -401,6 +401,34 @@ export function periodProfit(d = {}, { from, to, currency = 'SYP', stockCostingM
   return { ...pl, unconsumed };
 }
 
+/** اقتصاديات الحليب لفترة: تكلفة اللتر، متوسط سعر البيع، هامش الربح للتر، وحصة العلف من التكلفة.
+ *  التكلفة = المصروفات التشغيلية (شاملة العلف المستهلك من المخزون بدل شرائه) ÷ لترات الإنتاج (وإن لم يوجد إنتاج مسجَّل فلترات المبيع).
+ *  d = { agreements, deliveries, expenses, cash, events, animals, stockMovements, production } */
+export function milkEconomics(d = {}, { from, to, currency = 'SYP', stockCostingMode } = {}) {
+  const expenses = d.expenses || [];
+  const costing = stockCostingMode === 'purchase' ? null : stockCosting(expenses, d.stockMovements || []);
+  const kept = costing ? expenses.filter((e) => !costing.linked.has(e.id)) : expenses;
+  const pl = periodProfit(d, { from, to, currency, stockCostingMode });
+  const inR = (x) => inRange(x.date, from, to);
+  const produced = round2((d.production || []).filter((p) => !p.voided && inR(p)).reduce((t, p) => t + n(p.liters), 0));
+  const agCur = Object.fromEntries((d.agreements || []).map((a) => [a.id, a.currency || 'SYP']));
+  const delivered = round2((d.deliveries || []).filter((x) => !x.voided && inR(x) && agCur[x.agreementId] === currency).reduce((t, x) => t + n(x.qty), 0));
+  const feedCost = round2(operatingExpenses(kept).filter((e) => inR(e) && (e.currency || 'SYP') === currency && e.category === 'feed').reduce((t, e) => t + n(e.amount), 0) + pl.stockConsumption);
+  const totalCost = round2(pl.operatingExpenses + pl.stockConsumption);
+  // ما الذي تتكوّن منه التكلفة؟ (بنود مرتبة من الأكبر) + هل الإنتاج مسجَّل كل الأيام؟
+  const byCat = {}; operatingExpenses(kept).filter((e) => inR(e) && (e.currency || 'SYP') === currency).forEach((e) => { byCat[e.category || 'other'] = (byCat[e.category || 'other'] || 0) + n(e.amount); });
+  if (pl.stockConsumption > 0) byCat._stock = pl.stockConsumption;
+  const costByCategory = Object.entries(byCat).map(([category, amount]) => ({ category, amount: round2(amount) })).sort((a, b) => b.amount - a.amount);
+  const prodDays = new Set((d.production || []).filter((p) => !p.voided && inR(p) && n(p.liters) > 0).map((p) => String(p.date).slice(0, 10))).size;
+  const daysElapsed = from && to ? Math.floor((Date.parse(`${String(to).slice(0, 10)}T00:00:00Z`) - Date.parse(`${String(from).slice(0, 10)}T00:00:00Z`)) / 86400000) + 1 : 0;
+  const basisLiters = produced > 0 ? produced : delivered;
+  const costPerLiter = basisLiters > 0 ? round2(totalCost / basisLiters) : null;
+  const avgPrice = delivered > 0 ? round2(pl.milkRevenue / delivered) : null;
+  const margin = costPerLiter !== null && avgPrice !== null ? round2(avgPrice - costPerLiter) : null;
+  return { produced, delivered, basisLiters, milkRevenue: pl.milkRevenue, totalCost, feedCost, costByCategory, productionDays: prodDays, daysElapsed, costPerLiter, avgPrice, margin,
+    marginPct: margin !== null && avgPrice > 0 ? round2(margin / avgPrice * 100) : null, feedPerLiter: basisLiters > 0 ? round2(feedCost / basisLiters) : null, feedSharePct: totalCost > 0 ? round2(feedCost / totalCost * 100) : null };
+}
+
 // ───────────── المخزون: تكلفة العلف عند الاستهلاك (متوسط مرجّح) ─────────────
 /** مشتريات مرتبطة بصنف مخزون لا تدخل الأرباح عند الشراء؛ يدخلها الاستهلاك فقط (كمية الصادر × متوسط التكلفة).
  *  → { linked: Set(معرّفات المصروفات المرتبطة), consumption: [{date,currency,amount,itemId}], valuation: {itemId:{qty,cost:{cur:amount}}} } */

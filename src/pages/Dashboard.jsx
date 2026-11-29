@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
-import { Users, Milk, ShoppingCart, Wallet, Receipt, PawPrint, Droplets, UserPlus, FileText, Plus, CalendarDays, TrendingUp } from 'lucide-react';
+import { Users, Milk, ShoppingCart, Wallet, Receipt, PawPrint, Droplets, UserPlus, FileText, Plus, CalendarDays, TrendingUp, Bell } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell, BarChart, Bar, Legend } from 'recharts';
 import { Card, Stat, Empty, Table, Badge, fmt, money, today } from '../components/ui';
 import { useCol, useSettings, useCustomLists, useStoreStatus } from '../data/db';
 import { catLabel } from '../lib/constants';
-import { herdState, cashBalances, sumByCurrency, partnerLedger, partnerDebt, herdValue, operatingExpenses, salesLedger, salesTotals, round2, longDateAr, periodProfit } from '../lib/finance';
+import { buildAlerts } from '../lib/alerts';
+import { herdState, cashBalances, sumByCurrency, partnerLedger, partnerDebt, herdValue, operatingExpenses, salesLedger, salesTotals, round2, longDateAr, periodProfit, milkEconomics } from '../lib/finance';
 
 const COLORS = ['#2f7bd9', '#8b6fd6', '#f2a23a', '#4caf6a', '#ef5b5b', '#14b8a6'];
 
@@ -44,9 +45,16 @@ export default function Dashboard() {
   // معاينة ربح الشهر الحالي والماضي بنفس معادلة التسوية (دالة واحدة مشتركة)
   const prof = useMemo(() => {
     const mFrom = `${t.slice(0, 7)}-01`; const pd = new Date(`${mFrom}T00:00:00Z`); pd.setUTCMonth(pd.getUTCMonth() - 1);
-    const data = { agreements: ags, deliveries: dls, expenses: exps, cash, events, animals: animalsAll, stockMovements: stockMv }; const opt = { currency: 'SYP', stockCostingMode: s.stockCostingMode };
-    return { mFrom, cur: periodProfit(data, { ...opt, from: mFrom, to: t }), prev: periodProfit(data, { ...opt, from: pd.toISOString().slice(0, 10), to: addDays(mFrom, -1) }) };
-  }, [ags, dls, exps, cash, events, animalsAll, stockMv, s.stockCostingMode, t]);
+    const data = { agreements: ags, deliveries: dls, expenses: exps, cash, events, animals: animalsAll, stockMovements: stockMv, production: prodAll }; const opt = { currency: 'SYP', stockCostingMode: s.stockCostingMode };
+    return { mFrom, cur: periodProfit(data, { ...opt, from: mFrom, to: t }), prev: periodProfit(data, { ...opt, from: pd.toISOString().slice(0, 10), to: addDays(mFrom, -1) }),
+      eco: milkEconomics(data, { ...opt, from: mFrom, to: t }), ecoPrev: milkEconomics(data, { ...opt, from: pd.toISOString().slice(0, 10), to: addDays(mFrom, -1) }) };
+  }, [ags, dls, exps, cash, events, animalsAll, stockMv, prodAll, s.stockCostingMode, t]);
+
+  // مركز التنبيهات: ما يحتاج انتباهك الآن
+  const stockItems = useCol('stockItems').rows; const custPays = useCol('customerPayments').rows; const expPays = useCol('expensePayments').rows;
+  const cashAcc = useCol('cashAccounts').rows; const cashCnt = useCol('cashCounts').rows; const settl = useCol('settlements').rows; const [allAlerts, setAllAlerts] = useState(false);
+  const alerts = useMemo(() => buildAlerts({ stockItems, stockMovements: stockMv, customers: custs, agreements: ags, deliveries: dls, customerPayments: custPays, expenses: exps, expensePayments: expPays, animals: animalsAll, events, cashAccounts: cashAcc, cashTransactions: cash, cashCounts: cashCnt, settlements: settl }, t),
+    [stockItems, stockMv, custs, ags, dls, custPays, exps, expPays, animalsAll, events, cashAcc, cash, cashCnt, settl, t]);
 
   // الافتراضي: كل الأيام
   const [preset, setPreset] = useState('all');
@@ -109,6 +117,12 @@ export default function Dashboard() {
       </div>
 
       {loadSt.loading > 0 && <div className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-800">جارٍ تحميل البيانات… الأرقام ستكتمل خلال لحظات.</div>}
+      <Card title={alerts.length ? `تنبيهات تحتاج انتباهك (${alerts.length})` : 'التنبيهات'} icon={Bell}>
+        {!alerts.length ? <div className="text-sm font-bold text-emerald-700">لا توجد تنبيهات الآن — كل شيء ضمن الحدود.</div> : <>
+          <div className="space-y-2">{(allAlerts ? alerts : alerts.slice(0, 6)).map((a) => { const tone = { red: ['border-rose-200 bg-rose-50 text-rose-900', 'bg-rose-500'], amber: ['border-amber-200 bg-amber-50 text-amber-900', 'bg-amber-500'], blue: ['border-sky-200 bg-sky-50 text-sky-900', 'bg-sky-500'] }[a.level];
+            return <Link key={a.id} to={a.link} className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-sm ${tone[0]}`}><span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${tone[1]}`} /><span className="min-w-0"><b>{a.title}</b><span className="block text-xs opacity-80">{a.detail}</span></span></Link>; })}</div>
+          {alerts.length > 6 && <button type="button" className="mt-2 text-xs font-bold text-brand" onClick={() => setAllAlerts((x) => !x)}>{allAlerts ? 'إظهار الأهم فقط' : `عرض كل التنبيهات (${alerts.length})`}</button>}</>}
+      </Card>
       {(() => {
         const pc = prof.cur, pp = prof.prev; const diff = round2(pc.netProfit - pp.netProfit);
         const lines = [['إيراد الحليب', pc.milkRevenue, true], ['ربح/خسارة بيع المواشي', pc.animalSales], ['دخل آخر', pc.otherIncome], ['المصروفات التشغيلية', -pc.operatingExpenses, true], ['علف/مخزون مستهلك', -pc.stockConsumption], ['خسارة نفوق', pc.deathLoss], ['نتيجة التبادل', pc.exchangeResult]].filter(([, v, always]) => always || v);
@@ -119,6 +133,22 @@ export default function Dashboard() {
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">{lines.map(([k, v]) => <div key={k} className="rounded-lg bg-slate-50 p-2"><div className="text-[11px] text-slate-500">{k}</div><b className={`num text-sm ${v < 0 ? 'text-rose-600' : ''}`}>{fmt(v)}</b></div>)}</div>
           <div className="mt-2 text-xs text-slate-500">معاينة بنفس معادلة التسوية (حليب + بيع المواشي بالنتيجة − المصروفات − نفوق ± تبادل). غير معتمدة ولا تحرك نقداً.{pc.unconsumed > 0 ? ` علف مخزَّن لم يُستهلك: ${money(pc.unconsumed)} (لا يدخل الربح حتى تسجّل استهلاكه).` : ''}</div>
+        </Card>);
+      })()}
+      {(() => {
+        const e = prof.eco, pe = prof.ecoPrev; if (e.basisLiters <= 0) return null;
+        const dCost = e.costPerLiter !== null && pe.costPerLiter !== null ? round2(e.costPerLiter - pe.costPerLiter) : null;
+        const tiles = [['تكلفة اللتر', e.costPerLiter, false], ['متوسط سعر بيع اللتر', e.avgPrice, false], ['هامش الربح للتر', e.margin, true], ['علف لكل لتر', e.feedPerLiter, false]];
+        return (<Card title="اقتصاديات الحليب هذا الشهر" icon={Droplets}>
+          {e.margin !== null && e.margin < 0 && <div className="mb-3 rounded-lg bg-rose-50 p-2.5 text-sm font-bold text-rose-700">تبيع اللتر بأقل من تكلفته بـ {fmt(-e.margin)} {'ل.س'} — راجع الأسعار أو المصروفات.</div>}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{tiles.map(([k, v, tone]) => <div key={k} className="rounded-lg bg-slate-50 p-2.5"><div className="text-[11px] text-slate-500">{k}</div><b className={`num text-lg ${tone && v !== null ? (v >= 0 ? 'text-emerald-700' : 'text-rose-600') : ''}`}>{v === null ? '—' : fmt(v)}</b></div>)}</div>
+          <div className="mt-2 text-xs text-slate-600">
+            {e.marginPct !== null && <>الهامش <b className="num">{e.marginPct}%</b> من سعر البيع. </>}{e.feedSharePct !== null && <>العلف <b className="num">{e.feedSharePct}%</b> من التكلفة. </>}
+            {dCost !== null && <>مقارنة بالشهر الماضي ({fmt(pe.costPerLiter)}): تكلفة اللتر {dCost === 0 ? 'ثابتة' : dCost > 0 ? <b className="text-rose-600">أعلى بـ {fmt(dCost)}</b> : <b className="text-emerald-700">أقل بـ {fmt(-dCost)}</b>}.</>}
+          </div>
+          {e.costByCategory.length > 0 && <div className="mt-2 text-xs text-slate-600"><b>من أين تأتي التكلفة؟</b> {e.costByCategory.slice(0, 4).map((c) => `${c.category === '_stock' ? 'علف مستهلك من المخزون' : catLabel(c.category)} ${fmt(c.amount)} (${e.totalCost > 0 ? Math.round(c.amount / e.totalCost * 100) : 0}%)`).join(' · ')}</div>}
+          {e.produced > 0 && e.daysElapsed > 0 && e.productionDays < e.daysElapsed * 0.8 && <div className="mt-2 rounded-lg bg-amber-50 p-2 text-xs font-bold text-amber-800">إنتاج الحليب مسجَّل لـ {e.productionDays} يوماً فقط من {e.daysElapsed} يوماً مضت هذا الشهر. الأيام الناقصة تقلّل اللترات وتجعل تكلفة اللتر تبدو أعلى من الحقيقة.</div>}
+          <div className="mt-1 text-xs text-slate-400">التكلفة = كل المصروفات التشغيلية (والعلف المستهلك) ÷ {prof.eco.produced > 0 ? `${fmt(e.produced)} لتر منتَجة` : `${fmt(e.delivered)} لتر مباعة (لا يوجد إنتاج مسجَّل)`}. لا تدخل شراء الحيوانات ولا المعدات.</div>
         </Card>);
       })()}
       <PeriodFilter preset={preset} setPreset={setPreset} cFrom={cFrom} setCFrom={setCFrom} cTo={cTo} setCTo={setCTo} label={periodLabel} />
