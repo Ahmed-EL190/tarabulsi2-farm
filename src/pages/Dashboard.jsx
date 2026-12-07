@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
-import { Users, Milk, ShoppingCart, Wallet, Receipt, PawPrint, Droplets, UserPlus, FileText, Plus, CalendarDays, TrendingUp, Bell } from 'lucide-react';
+import { Users, Milk, ShoppingCart, Wallet, Receipt, PawPrint, Droplets, UserPlus, FileText, Plus, CalendarDays, TrendingUp, Bell, Zap } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell, BarChart, Bar, Legend } from 'recharts';
 import { Card, Stat, Empty, Table, Badge, fmt, money, today } from '../components/ui';
 import { useCol, useSettings, useCustomLists, useStoreStatus } from '../data/db';
 import { catLabel } from '../lib/constants';
 import { buildAlerts } from '../lib/alerts';
+import { useAuth } from '../data/auth';
 import { herdState, cashBalances, sumByCurrency, partnerLedger, partnerDebt, herdValue, operatingExpenses, salesLedger, salesTotals, round2, longDateAr, periodProfit, milkEconomics } from '../lib/finance';
 
 const COLORS = ['#2f7bd9', '#8b6fd6', '#f2a23a', '#4caf6a', '#ef5b5b', '#14b8a6'];
@@ -51,10 +52,11 @@ export default function Dashboard() {
   }, [ags, dls, exps, cash, events, animalsAll, stockMv, prodAll, s.stockCostingMode, t]);
 
   // مركز التنبيهات: ما يحتاج انتباهك الآن
+  const { can: canDo } = useAuth(); const errLogs = useCol('errorLogs').rows;
   const stockItems = useCol('stockItems').rows; const custPays = useCol('customerPayments').rows; const expPays = useCol('expensePayments').rows;
   const cashAcc = useCol('cashAccounts').rows; const cashCnt = useCol('cashCounts').rows; const settl = useCol('settlements').rows; const [allAlerts, setAllAlerts] = useState(false);
-  const alerts = useMemo(() => buildAlerts({ stockItems, stockMovements: stockMv, customers: custs, agreements: ags, deliveries: dls, customerPayments: custPays, expenses: exps, expensePayments: expPays, animals: animalsAll, events, cashAccounts: cashAcc, cashTransactions: cash, cashCounts: cashCnt, settlements: settl }, t),
-    [stockItems, stockMv, custs, ags, dls, custPays, exps, expPays, animalsAll, events, cashAcc, cash, cashCnt, settl, t]);
+  const alerts = useMemo(() => buildAlerts({ stockItems, stockMovements: stockMv, customers: custs, agreements: ags, deliveries: dls, customerPayments: custPays, expenses: exps, expensePayments: expPays, animals: animalsAll, events, cashAccounts: cashAcc, cashTransactions: cash, cashCounts: cashCnt, settlements: settl, budgetLines: s.budgetLines, production: prodAll, stockCostingMode: s.stockCostingMode, errorLogs: canDo('manageUsers') ? errLogs : [] }, t),
+    [stockItems, stockMv, custs, ags, dls, custPays, exps, expPays, animalsAll, events, cashAcc, cash, cashCnt, settl, prodAll, s.budgetLines, s.stockCostingMode, errLogs, canDo, t]);
 
   // الافتراضي: كل الأيام
   const [preset, setPreset] = useState('all');
@@ -105,7 +107,7 @@ export default function Dashboard() {
   const cashLine = Object.keys(d.bal).length ? Object.entries(d.bal).map(([c, v]) => money(v, c)).join('  |  ') : money(0);
   const hasProd = d.trend.some((x) => x.morning || x.evening || x.all);
   const long = longDateAr();
-  const quick = [['/milk-sales', 'تسجيل مبيعات الحليب', ShoppingCart], ['/expenses', 'إضافة مصروف', Receipt], ['/partners', 'تسجيل شريك جديد', UserPlus], ['/animals', 'إضافة حيوان', PawPrint], ['/reports', 'عرض التقارير', FileText]];
+  const quick = [['/quick', 'إدخال سريع', Zap], ['/milk-sales', 'تسجيل مبيعات الحليب', ShoppingCart], ['/expenses', 'إضافة مصروف', Receipt], ['/partners', 'تسجيل شريك جديد', UserPlus], ['/animals', 'إضافة حيوان', PawPrint], ['/reports', 'عرض التقارير', FileText]];
   const sfx = isAll ? '' : ` (${preset === 'today' ? 'اليوم' : 'الفترة'})`;
   return (
     <div className="space-y-4 sm:space-y-5">

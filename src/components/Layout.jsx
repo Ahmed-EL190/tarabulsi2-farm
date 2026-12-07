@@ -1,18 +1,18 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import { useState, useEffect, Suspense } from 'react';
 import { Download, Share } from 'lucide-react';
-import { Home, Milk, ShoppingCart, Users, Landmark, Receipt, UserRoundCog, HandCoins, Scale, PawPrint, Baby, ArrowLeftRight, Wheat, FileText, ShieldCheck, ClipboardCheck, Settings, History, Bell, Menu, Globe, UserCircle2, LogOut } from 'lucide-react';
+import { Home, Milk, ShoppingCart, Users, Landmark, Receipt, UserRoundCog, HandCoins, Scale, PawPrint, Baby, ArrowLeftRight, Wheat, FileText, ShieldCheck, ClipboardCheck, Settings, History, Bell, Menu, Globe, UserCircle2, LogOut, Target, Zap, Bug } from 'lucide-react';
 import { CowLogo } from './ui';
 import { useAuth } from '../data/auth';
 import { useSettings, useStoreStatus } from '../data/db';
 
 export const NAV = [
-  ['/', 'الرئيسية', Home], ['/production', 'إنتاج الحليب', Milk], ['/milk-sales', 'مبيعات الحليب', ShoppingCart],
+  ['/', 'الرئيسية', Home], ['/quick', 'إدخال سريع', Zap], ['/production', 'إنتاج الحليب', Milk], ['/milk-sales', 'مبيعات الحليب', ShoppingCart],
   ['/customers', 'العملاء والديون المدينة', Users], ['/cash', 'الصندوق والحسابات', Landmark], ['/expenses', 'المصروفات', Receipt],
-  ['/partners', 'الشركاء', UserRoundCog], ['/loans', 'سلف الشركاء للمزرعة', HandCoins], ['/settlements', 'تسويات وتوزيع الأرباح', Scale],
+  ['/partners', 'الشركاء', UserRoundCog], ['/loans', 'سلف الشركاء للمزرعة', HandCoins], ['/settlements', 'تسويات وتوزيع الأرباح', Scale], ['/budget', 'الموازنة وتوقع النقد', Target],
   ['/animals', 'المواشي', PawPrint],
   ['/inventory', 'الأعلاف والمخزون', Wheat], ['/reports', 'التقارير', FileText], ['/integrity', 'فحص سلامة البيانات', ClipboardCheck], ['/users', 'المستخدمون والصلاحيات', ShieldCheck],
-  ['/settings', 'الإعدادات', Settings], ['/audit', 'سجل التدقيق', History],
+  ['/settings', 'الإعدادات', Settings], ['/audit', 'سجل التدقيق', History], ['/errors', 'سجل الأخطاء', Bug],
 ];
 const ROLE_AR = { admin: 'مدير النظام', accountant: 'محاسب', data_entry: 'مدخل بيانات', viewer: 'مشاهد' };
 

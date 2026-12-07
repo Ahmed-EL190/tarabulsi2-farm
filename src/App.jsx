@@ -1,9 +1,11 @@
-import { lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, useEffect, useRef } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './data/auth';
 import { firebaseConfigured } from './lib/firebase';
 import Layout from './components/Layout';
 import Login from './pages/Login';
+import ErrorBoundary from './components/ErrorBoundary';
+import { installGlobalErrorHandlers } from './lib/errorLog';
 
 // كل صفحة تُحمَّل عند فتحها فقط (التحميل الأول أخف بكثير على الموبايل)
 const page = (loader, name) => lazy(() => loader().then((m) => ({ default: name ? m[name] : m.default })));
@@ -23,14 +25,18 @@ const Users = page(() => import('./pages/Admin'), 'Users');
 const Settings = page(() => import('./pages/Admin'), 'Settings');
 const Audit = page(() => import('./pages/Admin'), 'Audit');
 const Integrity = page(() => import('./pages/Integrity'));
+const Budget = page(() => import('./pages/Budget'), 'Budget');
+const QuickEntry = page(() => import('./pages/QuickEntry'), 'QuickEntry');
+const ErrorLog = page(() => import('./pages/Admin'), 'ErrorLog');
 
 function Gate() {
-  const { user, loading } = useAuth();
+  const { user, loading } = useAuth(); const loc = useLocation(); const userRef = useRef(null); userRef.current = user;
+  useEffect(() => installGlobalErrorHandlers(() => userRef.current), []); // أي خطأ غير ملتقط يصل للمدير
   if (loading) return <div className="grid h-full place-items-center text-slate-500">جارٍ التحميل…</div>;
   if (!user) return <Login />;
   if (!user.active) return <div className="grid h-full place-items-center text-slate-600">حسابك موقوف. تواصل مع المدير.</div>;
   return (
-    <Routes>
+    <ErrorBoundary user={user} resetKey={loc.pathname}><Routes>
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="production" element={<Production />} />
@@ -50,10 +56,13 @@ function Gate() {
         <Route path="users" element={<Users />} />
         <Route path="settings" element={<Settings />} />
         <Route path="audit" element={<Audit />} />
+        <Route path="budget" element={<Budget />} />
+        <Route path="quick" element={<QuickEntry />} />
+        <Route path="errors" element={<ErrorLog />} />
         <Route path="integrity" element={<Integrity />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
-    </Routes>
+    </Routes></ErrorBoundary>
   );
 }
 export default function App() {

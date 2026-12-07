@@ -142,3 +142,20 @@ export function Audit() {
     </div>
   );
 }
+
+export function ErrorLog() {
+  const { can } = useAuth(); const rows = useCol('errorLogs').rows; const [open, setOpen] = useState({});
+  const list = [...rows].sort((a, b) => (b.at?.seconds || 0) - (a.at?.seconds || 0)).slice(0, 100);
+  if (!can('manageUsers')) return <div><PageHeader title="سجل الأخطاء" /><Empty title="لمدير النظام فقط" /></div>;
+  const when = (r) => (r.at?.toDate ? r.at.toDate().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+  return (<div>
+    <PageHeader title="سجل الأخطاء" subtitle="أي خطأ تقني حدث عند أحد المستخدمين يصلك هنا تلقائياً — أرسل لي نصّه لإصلاحه" />
+    <Card>{!list.length ? <Empty title="لا توجد أخطاء مسجَّلة" hint="هذا جيد." /> : <div className="space-y-2">{list.map((r) => (
+      <div key={r.id} className="rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge tone="red">{r.kind || 'خطأ'}</Badge><span className="num">{when(r)}</span><span className="font-bold text-slate-600">{r.userName}</span><span className="ms-auto">{r.page}</span></div>
+        <div className="mt-1 break-words text-sm font-bold text-slate-900" dir="ltr">{r.message}</div>
+        {(r.stack || r.componentStack) && <button type="button" className="mt-1 text-xs font-bold text-emerald-700" onClick={() => setOpen((x) => ({ ...x, [r.id]: !x[r.id] }))}>{open[r.id] ? 'إخفاء' : 'التفاصيل التقنية'}</button>}
+        {open[r.id] && <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2 text-[11px]" dir="ltr">{[r.stack, r.componentStack].filter(Boolean).join('\n')}</pre>}
+      </div>))}</div>}</Card>
+  </div>);
+}

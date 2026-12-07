@@ -1,5 +1,7 @@
 // مركز التنبيهات: ما يحتاج انتباهك الآن (مخزون، عملاء متأخرون، ولادات، جرد، تسوية، مستحقات).
-import { herdState, animalProfile, netCustomerBalance, expensePosition, cashBalances, monthLabel, round2 } from './finance';
+import { herdState, animalProfile, netCustomerBalance, expensePosition, cashBalances, monthLabel, round2, milkEconomics } from './finance';
+import { budgetVsActual, cashForecast, monthBounds } from './budget';
+import { catLabel } from './constants';
 
 const dayN = (d) => Math.floor(Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`) / 86400000);
 export const daysBetween = (a, b) => dayN(b) - dayN(a);
@@ -67,6 +69,21 @@ export function buildAlerts(d = {}, today, o = {}) {
   // ── مصروفات آجلة متأخرة
   const late = live(d.expenses).map((e) => ({ e, p: expensePosition(e, d.expensePayments || []) })).filter(({ e, p }) => p.outstanding > 0 && (e.currency || 'SYP') === 'SYP' && daysBetween(e.date, today) >= payableDays);
   if (late.length) push({ id: 'payables', level: 'amber', title: `${late.length} مصروف آجل متأخر (أكثر من ${payableDays} يوم)`, detail: `إجمالي غير المسدَّد ${num(round2(late.reduce((t, { p }) => t + p.outstanding, 0)))}`, link: '/expenses' });
+
+  // ── أخطاء تقنية حديثة (للمدير)
+  const errs = live(d.errorLogs).filter((e) => e.at?.seconds && (Date.parse(`${today}T23:59:59Z`) / 1000 - e.at.seconds) <= 7 * 86400);
+  if (errs.length) push({ id: 'errors', level: 'amber', title: `${errs.length} خطأ تقني خلال آخر 7 أيام`, detail: String(errs[0].message || '').slice(0, 90), link: '/errors' });
+
+  // ── الموازنة: بنود تجاوزت موازنة الشهر أو يُتوقع أن تتجاوزها
+  if (d.budgetLines && Object.values(d.budgetLines).some((v) => Number(v) > 0)) {
+    const mb = monthBounds(today.slice(0, 7)); const eco = milkEconomics(d, { from: mb.from, to: mb.to, currency: 'SYP', stockCostingMode: d.stockCostingMode });
+    const bv = budgetVsActual(d.budgetLines, eco.costByCategory, { daysElapsed: Number(today.slice(8, 10)), daysInMonth: mb.days });
+    const lab = (k) => (k === '_stock' ? 'علف مستهلك' : catLabel(k) || k); const over = bv.rows.filter((r) => r.status === 'over'), warn = bv.rows.filter((r) => r.status === 'warn');
+    if (over.length) push({ id: 'budget-over', level: 'red', title: `${over.length} بند تجاوز موازنة هذا الشهر`, detail: over.slice(0, 3).map((r) => `${lab(r.key)} ${r.usedPct}%`).join('، '), link: '/budget' });
+    else if (warn.length) push({ id: 'budget-warn', level: 'amber', title: `${warn.length} بند يُتوقع أن يتجاوز موازنته بنهاية الشهر`, detail: warn.slice(0, 3).map((r) => `${lab(r.key)}: متوقع ${num(r.projected)} من ${num(r.budget)}`).join('، '), link: '/budget' });
+  }
+  // ── توقع النقد: الصندوق قد ينفد
+  const fc = cashForecast(d, today); if (fc.firstNegative) push({ id: 'cash-forecast', level: fc.firstNegative.day <= 30 ? 'red' : 'amber', title: `الصندوق قد ينفد بعد ${fc.firstNegative.day} يوماً`, detail: `أدنى رصيد متوقع ${num(fc.low.balance)} (حوالي ${fc.firstNegative.date})`, link: '/budget' });
 
   return out.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
 }
