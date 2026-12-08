@@ -165,13 +165,11 @@ export function auditData(D = {}) {
     }
     if ((s.allocations || []).length && !eq((s.allocations || []).reduce((x, a) => x + n(a.amount), 0), s.netProfit)) allocBad.push({ text: `تسوية ${s.from}→${s.to}: مجموع الحصص ≠ صافي الربح`, link: '/settlements' });
   }
-  const farmAlloc = [], modeBad = [];
+  const farmAlloc = [];
   for (const s of st) {
-    for (const a of s.allocations || []) if (PARTNER[a.partnerId] && profitGroupOf(PARTNER[a.partnerId]) === 'farm' && n(a.amount) !== 0) farmAlloc.push({ text: `تسوية ${s.from}→${s.to}: خُصّص ${a.amount} لحساب «${PARTNER[a.partnerId].name}» (هذا حساب ثلث رأس المال لا شريك ربح)`, link: '/settlements' });
-    if (settings.capitalClosedFrom && s.allocBreakdown?.mode) { const shouldHalve = s.from >= settings.capitalClosedFrom; if (shouldHalve !== (s.allocBreakdown.mode === 'halves')) modeBad.push({ text: `تسوية ${s.from}→${s.to}: قُسمت ${s.allocBreakdown.mode === 'halves' ? 'نصفين' : 'بالأثلاث'} لكن رأس المال ${shouldHalve ? 'كان مُغلقاً' : 'كان مفتوحاً'} في بدايتها`, link: '/settlements' }); }
+    for (const a of s.allocations || []) if (PARTNER[a.partnerId] && profitGroupOf(PARTNER[a.partnerId]) === 'farm' && n(a.amount) !== 0) farmAlloc.push({ text: `تسوية ${s.from}→${s.to}: خُصّص ${a.amount} لحساب «${PARTNER[a.partnerId].name}» (هذا حساب المزرعة لا شريك ربح)`, link: '/settlements' });
   }
   add('settlementFarmAlloc', 'التسويات', 'warn', 'تسوية خصّصت ربحاً لحساب «المزرعة»', farmAlloc, { hint: 'تسوية قديمة قبل استبعاد حساب المزرعة. الغِها وأعد اعتمادها لتُحسب الحصص الصحيحة.' });
-  add('settlementCapitalMode', 'التسويات', 'warn', 'طريقة تقسيم تسوية (أثلاث/نصفين) تخالف تاريخ إغلاق رأس المال', modeBad);
   add('settlementOverlap', 'التسويات', 'error', 'تسويات معتمدة متداخلة', stBad);
   add('settlementAlloc', 'التسويات', 'error', 'حصص التسوية لا تطابق قيود الشركاء', allocBad);
   add('distributionExceeds', 'التسويات', 'error', 'توزيع نقدي أكبر من حصة الشريك في التسوية', distBad);

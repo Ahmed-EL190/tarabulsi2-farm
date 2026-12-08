@@ -127,12 +127,11 @@ describe('فحوص الأنواع الجديدة', () => {
     expect(ids(auditData({ expenses: [e] }))).toContain('equipmentNoPartner');
     expect(ids(auditData({ expenses: [e], ledger: [{ id: 'L', type: 'expense_paid_personally', expenseId: 'Q', partnerId: 'p', amount: 10 }], partners: [{ id: 'p', name: 'و', ownershipPct: 50 }] }))).not.toContain('equipmentNoPartner');
   });
-  it('تسوية خصّصت ربحاً لحساب المزرعة، أو قُسمت بطريقة تخالف تاريخ الإغلاق', () => {
+  it('تسوية خصّصت ربحاً لحساب المزرعة', () => {
     const partners = [{ id: 'f', name: 'المزرعة', ownershipPct: 0 }, { id: 'w', name: 'و', ownershipPct: 50 }];
     const s = { id: 'S', from: '2026-01-01', to: '2026-01-31', netProfit: 100, allocations: [{ partnerId: 'f', amount: 50 }, { partnerId: 'w', amount: 50 }], allocBreakdown: { mode: 'thirds' } };
     expect(ids(auditData({ partners, settlements: [s] }))).toContain('settlementFarmAlloc');
-    expect(ids(auditData({ partners, settlements: [{ ...s, allocations: [{ partnerId: 'w', amount: 100 }] }], settings: { capitalClosedFrom: '2026-01-01' } }))).toContain('settlementCapitalMode');
-    expect(ids(auditData({ partners, settlements: [{ ...s, allocations: [{ partnerId: 'w', amount: 100 }], allocBreakdown: { mode: 'halves' } }], settings: { capitalClosedFrom: '2026-01-01' } }))).not.toContain('settlementCapitalMode');
+    expect(ids(auditData({ partners, settlements: [{ ...s, allocations: [{ partnerId: 'w', amount: 100 }] }] }))).not.toContain('settlementFarmAlloc');
   });
   it('فرق تبادل مستلَم: يتطابق مع قيد سداد لدافع الحيوان الخارج', () => {
     const ev = [{ id: '1', type: 'exchange_out', animalId: 'a', tag: 'a', value: 1500, exchangeId: 'X', date: 'd', currency: 'SYP' }, { id: '2', type: 'exchange_in', animalId: 'N', tag: 'N', value: 1000, exchangeId: 'X', date: 'd', currency: 'SYP' }];

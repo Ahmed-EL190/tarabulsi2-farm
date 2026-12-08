@@ -1,6 +1,6 @@
 // Multi-record financial operations. Each is ONE atomic batch so related records can never get out of sync.
 import { serverTimestamp } from 'firebase/firestore';
-import { allExpenseCategories, allAnimalCategories, PARTNER_EXPENSE_CATS } from '../lib/constants';
+import { allExpenseCategories, allAnimalCategories, allIncomeCategories, PARTNER_EXPENSE_CATS } from '../lib/constants';
 import { laterDate } from '../lib/periodLock';
 import { planPartnerRepayment, allocateToLoans, loanPosition, partnerDebt, cashBalances, purchaseSource } from '../lib/finance';
 import { commit, nextNumber, newId } from './db';
@@ -263,6 +263,18 @@ export async function updateDelivery(user, agreement, deliveries, del, d) {
   const price = Number(d.pricePerLiter) > 0 ? Number(d.pricePerLiter) : Number(agreement.pricePerLiter);
   return commit(user, [{ col: 'milkDeliveries', id: del.id, merge: true, data: { date: d.date, qty, pricePerLiter: price, notes: d.notes || '' } }], 'update');
 }
+/** حذف (إلغاء) اتفاقية حليب كاملة: الاتفاقية + تسليماتها + دفعاتها + حركات الصندوق المرتبطة بالدفعات.
+ *  الإلغاء لا يمسح السجل نهائياً (يبقى في سجل التدقيق)، لكنه يختفي من الكشوفات والأرباح والصندوق. */
+export async function voidAgreement(user, ag, { deliveries = [], payments = [], cash = [] } = {}, reason = '') {
+  const myD = deliveries.filter((d) => d.agreementId === ag.id && !d.voided);
+  const myP = payments.filter((p) => p.agreementId === ag.id && !p.voided); const pids = new Set(myP.map((p) => p.id));
+  const ops = [{ col: 'milkSales', id: ag.id, merge: true, data: voidData(reason), action: 'void' },
+    ...myD.map((d) => ({ col: 'milkDeliveries', id: d.id, merge: true, data: voidData(reason), action: 'void' })),
+    ...myP.map((p) => ({ col: 'customerPayments', id: p.id, merge: true, data: voidData(reason), action: 'void' })),
+    ...cash.filter((t) => t.customerPaymentId && pids.has(t.customerPaymentId) && !t.voided).map((t) => ({ col: 'cashTransactions', id: t.id, merge: true, data: voidData(reason), action: 'void' }))];
+  for (let i = 0; i < ops.length; i += 150) await commit(user, ops.slice(i, i + 150), 'void');
+  return ops.length;
+}
 export const voidDelivery = (user, del, reason) => commit(user, [{ col: 'milkDeliveries', id: del.id, merge: true, data: voidData(reason), action: 'void' }], 'void');
 
 // ───────────── إلغاء متسلسل: إلغاء سجل يلغي كل ما يتبعه (حتى لا يبقى أثره في الصندوق أو الأرباح) ─────────────
@@ -410,11 +422,11 @@ export async function voidCashTransactions(user, txs, reason) {
 }
 
 // ───────────── فئات مخصّصة ─────────────
-const catField = (kind) => (kind === 'animal' ? 'customAnimalCats' : 'customExpenseCats');
+const catField = (kind) => (kind === 'animal' ? 'customAnimalCats' : kind === 'income' ? 'customIncomeCats' : 'customExpenseCats');
 /** يضيف فئة جديدة ويرجع معرّفها (لو الاسم موجود مسبقاً يرجع معرّف الموجود دون تكرار). */
 export async function addCustomCategory(user, kind, label, current = []) {
   const clean = String(label || '').trim(); if (!clean) throw new Error('اكتب اسم الفئة الجديدة');
-  const hit = (kind === 'animal' ? allAnimalCategories() : allExpenseCategories()).find(([, l]) => String(l).trim() === clean);
+  const hit = (kind === 'animal' ? allAnimalCategories() : kind === 'income' ? allIncomeCategories() : allExpenseCategories()).find(([, l]) => String(l).trim() === clean);
   if (hit) return hit[0];
   const id = `c_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   await commit(user, [{ col: 'settings', id: 'counters', merge: true, data: { [catField(kind)]: [...current, { id, label: clean }] } }], 'update');
@@ -570,7 +582,7 @@ export async function updateCashMovement(user, t, d, ctx = {}) {
   if (k === 'exp') { const p = expPays.find((x) => x.id === t.expensePaymentId); const e = expenses.find((x) => x.id === (p?.expenseId || t.expenseId)); if (!p || !e) throw new Error('الدفعة الأصلية غير موجودة'); return updateExpensePayment(user, e, expPays, p, { cash, ledger, reps }, d); }
   if (k === 'partner' || k === 'loan') { const le = t.type === 'loan_received' ? ledger.find((e) => !e.voided && e.type === 'loan_given' && e.loanId === t.loanId) : ledger.find((e) => e.id === t.ledgerEntryId); if (!le) throw new Error('قيد الشريك المرتبط غير موجود'); return updateLedgerEntry(user, le, { ledger, cash, loans, reps, events, animals, pays: expPays, expenses }, d); }
   const amount = Number(d.amount); if (!(amount > 0)) throw new Error('أدخل مبلغاً أكبر من صفر');
-  return commit(user, [{ col: 'cashTransactions', id: t.id, merge: true, data: { date: d.date, amount, accountId: d.accountId || t.accountId, description: d.description ?? d.note ?? t.description ?? '' } }], 'update');
+  return commit(user, [{ col: 'cashTransactions', id: t.id, merge: true, data: { date: d.date, amount, accountId: d.accountId || t.accountId, description: d.description ?? d.note ?? t.description ?? '', ...(t.type === 'other_income' && d.category ? { category: d.category } : {}) } }], 'update');
 }
 /** بيع حيوان مسجّل بلا حركة صندوق ← إدخال المبلغ في الصندوق. */
 export const postAnimalSaleCash = async (user, ev, { accountId, date }) => { if (!accountId) throw new Error('اختر الصندوق'); return commit(user, [{ col: 'cashTransactions', data: { date: date || ev.date, type: 'animal_sale', direction: 'in', amount: Number(ev.value), currency: ev.currency || 'SYP', accountId, animalId: ev.animalId, description: `بيع ${ev.tag || ''}` } }], 'update'); };

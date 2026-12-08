@@ -3,7 +3,7 @@ import { Plus, Truck, Banknote, Undo2, Zap, Pencil, Ban } from 'lucide-react';
 import { Card, Table, Badge, Modal, Empty, PageHeader, Stat, SearchBox, fmt, money, today } from '../components/ui';
 import { FormModal } from '../components/CrudPage';
 import { useCol, commit, nextNumber, newId } from '../data/db';
-import { createAgreement, addDelivery, addCustomerPayment, updateCustomerPayment, voidCustomerPayment, updateDelivery, voidDelivery } from '../data/ops';
+import { createAgreement, addDelivery, addCustomerPayment, updateCustomerPayment, voidCustomerPayment, updateDelivery, voidDelivery, voidAgreement } from '../data/ops';
 import { useAuth } from '../data/auth';
 import { agreementPosition, sumByCurrency, round2, salesLedger, salesTotals } from '../lib/finance';
 import { CURRENCIES, METHODS, PAY_STATUS_AR, AG_STATUS_AR, SALE_KIND_AR } from '../lib/constants';
@@ -23,7 +23,7 @@ const agFields = [
   { name: 'notes', label: 'ملاحظات', type: 'textarea' },
 ];
 
-function Detail({ ag, pos, deliveries, payments, onClose }) {
+function Detail({ ag, pos, deliveries, payments, onClose, onRemove }) {
   const { user, can } = useAuth();
   const [form, setForm] = useState(null); const [err, setErr] = useState('');
   const cashTxs = useCol('cashTransactions').rows; const [editP, setEditP] = useState(null); const [editD, setEditD] = useState(null);
@@ -50,6 +50,7 @@ function Detail({ ag, pos, deliveries, payments, onClose }) {
       <div className="mb-3 flex flex-wrap gap-2">
         {can('create') && <><button className="btn btn-primary" disabled={pos.remainingQty <= 0} onClick={() => setForm('delivery')}><Truck size={16} />تسليم</button><button className="btn btn-ghost" onClick={() => setForm('payment')}><Banknote size={16} />دفعة</button>{pos.unappliedCredit > 0 && <button className="btn btn-ghost" onClick={() => setForm('refund')}><Undo2 size={16} />استرداد</button>}</>}
         <Badge tone={PAY_TONE[pos.paymentStatus]}>{PAY_STATUS_AR[pos.paymentStatus]}</Badge><Badge tone="gray">{AG_STATUS_AR[pos.status]}</Badge><Badge tone="blue">سعر اللتر: {money(ag.pricePerLiter, ag.currency)}</Badge>
+        {can('voidFinancial') && <button className="btn btn-danger ms-auto" onClick={() => onRemove(ag)}><Ban size={16} />حذف الاتفاقية</button>}
       </div>
       {ag.schedule && <div className="mb-3 whitespace-pre-line rounded-lg bg-slate-50 p-3 text-sm"><b>الجدول المخطط:</b>{'\n'}{ag.schedule}</div>}
       <h4 className="mb-1 font-bold">التسليمات (الدفعات تُوزَّع الأقدم أولاً)</h4>
@@ -76,13 +77,21 @@ function Detail({ ag, pos, deliveries, payments, onClose }) {
 export default function MilkSales() {
   const { user, can } = useAuth();
   const ags = useCol('milkSales').rows.filter((a) => !a.voided); const dls = useCol('milkDeliveries').rows; const pays = useCol('customerPayments').rows;
-  const custs = useCol('customers').rows;
+  const custs = useCol('customers').rows; const cashAll = useCol('cashTransactions').rows;
   const [tab, setTab] = useState('ag'); const [q, setQ] = useState(''); const [open, setOpen] = useState(false); const [quick, setQuick] = useState(false); const [sel, setSel] = useState(null);
   const rows = useMemo(() => ags.map((a) => ({ ...a, customer: custs.find((c) => c.id === a.customerId)?.name || '—', pos: agreementPosition(a, dls, pays) }))
     .filter((r) => !q || `${r.number} ${r.customer}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.date.localeCompare(a.date)), [ags, dls, pays, custs, q]);
   const tot = (k) => sumByCurrency(rows, (r) => r.pos[k] && r.currency ? r.pos[k] : 0);
   const sel2 = sel && rows.find((r) => r.id === sel);
   const show = (o) => Object.keys(o).length ? Object.entries(o).map(([c, v]) => money(v, c)).join(' | ') : money(0);
+  // حذف اتفاقية: يُلغي تسليماتها ودفعاتها وحركات الصندوق المرتبطة بها (مع تأكيد يوضّح الأعداد)
+  const removeAg = async (ag) => {
+    const nd = dls.filter((d) => d.agreementId === ag.id && !d.voided).length, mp = pays.filter((p) => p.agreementId === ag.id && !p.voided);
+    const paid = round2(mp.filter((p) => p.type !== 'refund').reduce((t, p) => t + Number(p.amount), 0));
+    const msg = `حذف الاتفاقية ${ag.number}؟${nd || mp.length ? `\nسيُلغى معها: ${nd} تسليم و${mp.length} دفعة${paid ? ` (مدفوعات ${fmt(paid)} ${ag.currency} ستُشال من الصندوق)` : ''}.` : ''}`;
+    if (!confirm(msg)) return; const why = prompt('سبب الحذف؟ (يبقى في سجل التدقيق)'); if (!why) return;
+    try { await voidAgreement(user, ag, { deliveries: dls, payments: pays, cash: cashAll }, why); setSel(null); } catch (e) { alert(e.message); }
+  };
   // Quick sale = scenario A, one atomic batch: agreement + delivery + payment.
   const doQuick = async (d) => {
     if (Number(d.paid) > 0 && !d.accountId) throw new Error('اختر الصندوق لتسجيل المبلغ المدفوع');
@@ -107,13 +116,14 @@ export default function MilkSales() {
         <Table rows={rows} onRow={(r) => setSel(r.id)} empty={<Empty title="لا توجد اتفاقيات بعد" hint="أنشئ أول اتفاقية بيع (أضف العملاء أولاً من صفحة العملاء).">{can('create') && <button className="btn btn-primary mt-2" onClick={() => setOpen(true)}>اتفاقية جديدة</button>}</Empty>}
           columns={[{ key: 'number', label: 'الرقم', render: (r) => <b>{r.number}</b> }, { key: 'customer', label: 'العميل' }, { key: 'date', label: 'التاريخ' }, { key: 'price', label: 'سعر اللتر', render: (r) => <b className="num">{money(r.pricePerLiter, r.currency)}</b> }, { key: 'agreed', label: 'متفق / مسلّم / متبقٍ (لتر)', render: (r) => <span className="num">{fmt(r.pos.agreedQty)} / {fmt(r.pos.deliveredQty)} / {fmt(r.pos.remainingQty)}</span> },
             { key: 'dv', label: 'قيمة المسلّم', render: (r) => <span className="num">{money(r.pos.deliveredValue, r.currency)}</span> }, { key: 'rc', label: 'مقبوض', render: (r) => <span className="num">{money(r.pos.netReceived, r.currency)}</span> }, { key: 'ar', label: 'ذمم', render: (r) => <b className={`num ${r.pos.receivable ? 'text-rose-600' : ''}`}>{money(r.pos.receivable, r.currency)}</b> }, { key: 'cr', label: 'رصيد دائن', render: (r) => <span className="num text-sky-700">{money(r.pos.unappliedCredit, r.currency)}</span> },
-            { key: 'st', label: 'الحالة', render: (r) => <div className="flex gap-1"><Badge tone="gray">{AG_STATUS_AR[r.pos.status]}</Badge><Badge tone={PAY_TONE[r.pos.paymentStatus]}>{PAY_STATUS_AR[r.pos.paymentStatus]}</Badge></div> }]} /></Card></>)}
+            { key: 'st', label: 'الحالة', render: (r) => <div className="flex gap-1"><Badge tone="gray">{AG_STATUS_AR[r.pos.status]}</Badge><Badge tone={PAY_TONE[r.pos.paymentStatus]}>{PAY_STATUS_AR[r.pos.paymentStatus]}</Badge></div> },
+            { key: '_a', label: '', render: (r) => (can('voidFinancial') ? <button className="rounded p-1.5 text-rose-600 hover:bg-rose-50" title="حذف الاتفاقية" onClick={(e) => { e.stopPropagation(); removeAg(r); }}><Ban size={15} /></button> : null) }]} /></Card></>)}
       <FormModal open={open} onClose={() => setOpen(false)} title="اتفاقية بيع جديدة" fields={agFields} defaults={{ date: today(), currency: 'SYP', method: 'cash', advance: '' }}
         onSubmit={async (d) => { if (Number(d.advance) > 0 && !d.accountId) throw new Error('اختر الصندوق لتسجيل الدفعة المقدمة'); await createAgreement(user, { ...d, advance: Number(d.advance || 0) }); }} />
       <FormModal open={quick} onClose={() => setQuick(false)} title="بيع فوري (تسليم + دفع كامل أو جزئي)" onSubmit={doQuick}
         fields={[{ name: 'customerId', label: 'العميل', type: 'rel', col: 'customers', required: true }, { name: 'date', label: 'التاريخ', type: 'date', required: true }, { name: 'qty', label: 'الكمية (لتر)', type: 'number', required: true, positive: true }, { name: 'pricePerLiter', label: 'سعر اللتر', type: 'number', required: true, positive: true }, cur, { name: 'paid', label: 'المبلغ المدفوع الآن (0 = آجل)', type: 'number', min: 0 }, acct, method]}
         defaults={{ date: today(), currency: 'SYP', paid: '', method: 'cash' }} />
-      {sel2 && <Detail ag={sel2} pos={sel2.pos} deliveries={dls} payments={pays} onClose={() => setSel(null)} />}
+      {sel2 && <Detail ag={sel2} pos={sel2.pos} deliveries={dls} payments={pays} onClose={() => setSel(null)} onRemove={removeAg} />}
     </div>
   );
 }

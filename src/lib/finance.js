@@ -289,7 +289,10 @@ export function profitAndLoss({ deliveries = [], agreements = [], expenses = [],
   const agCur = (d) => agreements.find((a) => a.id === d.agreementId)?.currency || 'SYP';
   const sum = (rows) => round2(rows.reduce((s, x) => s + n(x.amount), 0));
   const milkRevenue = round2(deliveries.filter((d) => !d.voided && inRange(d.date, from, to) && agCur(d) === currency).reduce((s, d) => s + n(d.qty) * price(d), 0));
-  const other = sum(otherIncome.filter((x) => inRange(x.date, from, to) && x.currency === currency));
+  const otherRows = otherIncome.filter((x) => inRange(x.date, from, to) && x.currency === currency);
+  const other = sum(otherRows);
+  const byCat = {}; for (const x of otherRows) { const k = x.category || 'other'; byCat[k] = round2((byCat[k] || 0) + n(x.amount)); }
+  const otherIncomeByCat = Object.entries(byCat).map(([category, amount]) => ({ category, amount }));
   const animals = sum(animalSales.filter((x) => inRange(x.date, from, to) && x.currency === currency));
   const opex = sum(operatingExpenses(expenses, { from, to, currency }));
   const purchases = animalPurchaseAsExpense ? sum(animalPurchases.filter((x) => inRange(x.date, from, to) && x.currency === currency)) : 0;
@@ -297,11 +300,11 @@ export function profitAndLoss({ deliveries = [], agreements = [], expenses = [],
   // تكلفة العلف/المخزون المستهلك في الفترة (بالمتوسط المرجّح) بدل شرائه — انظر stockCosting
   const consumptionCost = round2(stockConsumption.filter((x) => inRange(x.date, from, to) && (x.currency || 'SYP') === currency).reduce((t, x) => t + n(x.amount), 0));
   const totalExpenses = round2(opex + purchases + consumptionCost);
-  // خسارة نفوق الحيوانات (سعر شرائها) تدخل الأرباح فتتقاسمها الأثلاث
+  // خسارة نفوق الحيوانات (سعر شرائها) تدخل الأرباح فتتقاسمها الحصص
   const deathLoss = round2(deathLosses.filter((x) => inRange(x.date, from, to) && (x.currency || 'SYP') === currency).reduce((t, x) => t + n(x.amount), 0));
   // نتيجة تبادل الحيوانات التي اختير أن تكون على المزرعة (ربح موجب / خسارة سالبة)
   const exchangeResult = round2(exchangeResults.filter((x) => inRange(x.date, from, to) && (x.currency || 'SYP') === currency).reduce((t, x) => t + n(x.amount), 0));
-  return { milkRevenue, otherIncome: other, animalSales: animals, revenue, operatingExpenses: opex, animalPurchases: purchases, totalExpenses, stockConsumption: consumptionCost, exchangeResult, deathLoss, netProfit: round2(revenue - totalExpenses + exchangeResult + deathLoss) };
+  return { milkRevenue, otherIncome: other, otherIncomeByCat, animalSales: animals, revenue, operatingExpenses: opex, animalPurchases: purchases, totalExpenses, stockConsumption: consumptionCost, exchangeResult, deathLoss, netProfit: round2(revenue - totalExpenses + exchangeResult + deathLoss) };
 }
 export function validateShares(partners, key = 'profitSharePct') {
   const total = round2(partners.reduce((s, p) => s + n(p[key]), 0));
@@ -317,7 +320,7 @@ export function allocateProfit(netProfit, partners) {
 }
 
 // ───────────── رأس مال الشركاء + توزيع الأرباح بالأثلاث ─────────────
-/** مجموعة الشريك: owners = شريك ملكية (يدفع رأس المال ويأخذ ثلثه + ثلث المزرعة) · side = شريك ربح فقط (يشاركه ثلث الأرباح).
+/** مجموعة الشريك: owners = شريك ملكية (يدفع رأس المال ويأخذ نصف الأرباح بنسبة ما دفع) · side = شريك ربح فقط (يأخذ النصف الآخر).
  *  لو لم تُحدَّد: من له نسبة ملكية > 0 فهو من الملاك. */
 export const profitGroupOf = (p) => {
   if (p?.profitGroup === 'farm') return 'farm';
@@ -354,11 +357,6 @@ function weightsOf(list, primary, fallback) {
   return { w, basis };
 }
 
-/** توزيع الربح بالأثلاث:
- *  ثلث لشركاء الربح فقط (أبو غفير وسعيد) بحسب `profitSharePct` بينهما (متساوٍ إن لم تُحدَّد) ·
- *  ثلث لشركاء الملكية (أبو وليد وعمار) · ثلث المزرعة يأخذه شركاء الملكية أيضاً.
- *  الثلثان الأخيران يُقسَّمان بين الملاك بنسبة رأس مال كل واحد (`capitalById`: بقر + معدات).
- *  تخصيص فقط — لا يُنشئ أي حركة نقدية. المجموع يساوي صافي الربح تماماً (الربح السالب يُوزَّع بنفس النسب). */
 // ───────────── رأس المال: مرجَّح بالأيام ─────────────
 const dayN = (d) => Math.floor(Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`) / 86400000);
 /** قيود رأس مال الشريك: ثمن بقر دفعه + معدات دفعها، كل قيد بتاريخه وعملته. */
@@ -458,8 +456,6 @@ export function calfCost(calfId, logs = [], consumption = [], { from, to } = {})
   return { feed, other, total };
 }
 
-/** رأس المال مُغلق في هذا التاريخ؟ (closedFrom = تاريخ الإغلاق من الإعدادات؛ فارغ = ما زال مفتوحاً) */
-export const isCapitalClosed = (closedFrom, date) => !!closedFrom && !!date && String(date) >= String(closedFrom);
 /** حالة رأس المال: المستثمَر (بقر + معدات للملاك) وما بقي مستحقاً لهم من ثمن البقر والتبادل. */
 export function capitalStatus(partners = [], data = {}) {
   const act = partners.filter((p) => !p.voided && p.status !== 'inactive');
@@ -467,47 +463,36 @@ export function capitalStatus(partners = [], data = {}) {
   const owed = round2(act.reduce((t, p) => t + Math.max(0, partnerDebt(p.id, data.ledger || []).purchases), 0));
   return { invested, owed, repaid: invested > 0 && owed <= 0 };
 }
-export function allocateProfitByThirds(netProfit, partners, capitalById = {}, { capitalClosed = false } = {}) {
+/** توزيع الربح نصفين دائماً:
+ *  50% لشركاء الربح فقط (أبو غفير وسعيد) بحسب `profitSharePct` بينهما (متساوٍ إن لم تُحدَّد → 25% لكل واحد) ·
+ *  50% لشركاء الملكية (أبو وليد وعمار) يُقسَّم بينهم بنسبة رأس مال كل واحد (`capitalById`: بقر + معدات دفعها من ماله).
+ *  تخصيص فقط — لا يُنشئ أي حركة نقدية. المجموع يساوي صافي الربح تماماً (الربح السالب يُوزَّع بنفس النسب). */
+export function allocateProfitByHalves(netProfit, partners, capitalById = {}) {
   const owners = partners.filter((p) => profitGroupOf(p) === 'owners');
-  const side = partners.filter((p) => profitGroupOf(p) === 'side'); // سجل «المزرعة» مستبعد: ثلثها يذهب لمن دفع رأس المال
-  if (!owners.length) throw new Error('لا يوجد شريك ملكية (أبو وليد / عمار) لتوزيع ثلثَي الأرباح عليه');
+  const side = partners.filter((p) => profitGroupOf(p) === 'side'); // سجل «المزرعة» مستبعد: لا يأخذ أرباحاً
+  if (!owners.length) throw new Error('لا يوجد شريك ملكية (أبو وليد / عمار) لتوزيع نصف الأرباح عليه');
   const total = round2(netProfit);
-  if (capitalClosed) { // رأس المال أُغلق: لا ثلث له، والربح نصفان: شركاء الملكية (بنسبة رأس المال) وشركاء الربح فقط
-    const sideHalf = side.length ? round2(total / 2) : 0, ownersHalf = round2(total - sideHalf);
-    const ow2 = weightsOf(owners, (p) => n(capitalById[p.id]), (p) => n(p.ownershipPct)), sw2 = weightsOf(side, (p) => n(p.profitSharePct));
-    const os = splitByWeights(ownersHalf, ow2.w), ss = side.length ? splitByWeights(sideHalf, sw2.w) : [];
-    const ot = ow2.w.reduce((a, v) => a + v, 0), st = sw2.w.reduce((a, v) => a + v, 0);
-    return { allocations: [
-      ...owners.map((p, i) => ({ partnerId: p.id, group: 'owners', capital: round2(n(capitalById[p.id])), ratioPct: round2(ow2.w[i] / ot * 100), fromOwnThird: os[i], fromFarmThird: 0, amount: os[i] })),
-      ...side.map((p, i) => ({ partnerId: p.id, group: 'side', capital: 0, ratioPct: round2(sw2.w[i] / st * 100), fromOwnThird: ss[i], fromFarmThird: 0, amount: ss[i] }))],
-      breakdown: { mode: 'halves', sideThird: sideHalf, ownersThird: ownersHalf, farmThird: 0, ownersBasis: ow2.basis === 'primary' ? 'capital' : ow2.basis === 'fallback' ? 'ownership' : 'equal' } };
-  }
-  const sideThird = side.length ? round2(total / 3) : 0;
-  const farmThird = round2(total / 3);
-  const ownersThird = round2(total - sideThird - farmThird);
-
-  const ow = weightsOf(owners, (p) => n(capitalById[p.id]), (p) => n(p.ownershipPct));
-  const ownShare = splitByWeights(ownersThird, ow.w), farmShare = splitByWeights(farmThird, ow.w);
-  const sw = weightsOf(side, (p) => n(p.profitSharePct));
-  const sideShare = side.length ? splitByWeights(sideThird, sw.w) : [];
-  const owTot = ow.w.reduce((a, v) => a + v, 0), swTot = sw.w.reduce((a, v) => a + v, 0);
-
-  const allocations = [
-    ...owners.map((p, i) => ({ partnerId: p.id, group: 'owners', capital: round2(n(capitalById[p.id])), ratioPct: round2(ow.w[i] / owTot * 100), fromOwnThird: ownShare[i], fromFarmThird: farmShare[i], amount: round2(ownShare[i] + farmShare[i]) })),
-    ...side.map((p, i) => ({ partnerId: p.id, group: 'side', capital: 0, ratioPct: round2(sw.w[i] / swTot * 100), fromOwnThird: sideShare[i], fromFarmThird: 0, amount: sideShare[i] })),
-  ];
-  return { allocations, breakdown: { mode: 'thirds', sideThird, ownersThird, farmThird, ownersBasis: ow.basis === 'primary' ? 'capital' : ow.basis === 'fallback' ? 'ownership' : 'equal' } };
+  const sideHalf = side.length ? round2(total / 2) : 0, ownersHalf = round2(total - sideHalf);
+  const ow = weightsOf(owners, (p) => n(capitalById[p.id]), (p) => n(p.ownershipPct)), sw = weightsOf(side, (p) => n(p.profitSharePct));
+  const os = splitByWeights(ownersHalf, ow.w), ss = side.length ? splitByWeights(sideHalf, sw.w) : [];
+  const ot = ow.w.reduce((a, v) => a + v, 0), st = sw.w.reduce((a, v) => a + v, 0);
+  return {
+    allocations: [
+      ...owners.map((p, i) => ({ partnerId: p.id, group: 'owners', capital: round2(n(capitalById[p.id])), ratioPct: round2(ow.w[i] / ot * 100), amount: os[i] })),
+      ...side.map((p, i) => ({ partnerId: p.id, group: 'side', capital: 0, ratioPct: round2(sw.w[i] / st * 100), amount: ss[i] }))],
+    breakdown: { mode: 'halves', sideHalf, ownersHalf, ownersBasis: ow.basis === 'primary' ? 'capital' : ow.basis === 'fallback' ? 'ownership' : 'equal' },
+  };
 }
 /** النسبة الفعلية لكل شريك من إجمالي الأرباح (للعرض): { partnerId: % } */
-export function effectiveProfitShares(partners, capitalById = {}, opts = {}) {
+export function effectiveProfitShares(partners, capitalById = {}) {
   if (!partners.some((p) => profitGroupOf(p) === 'owners')) return {};
-  const { allocations } = allocateProfitByThirds(1000000, partners, capitalById, opts);
+  const { allocations } = allocateProfitByHalves(1000000, partners, capitalById);
   return Object.fromEntries(allocations.map((a) => [a.partnerId, round2(a.amount / 10000)]));
 }
 
 /** مدخلات الأرباح الخاصة بالمواشي — مصدر واحد للتسويات والتقارير. */
 export function animalPLInputs(events = [], animals = []) {
-  // سياسة الأرباح: شراء الحيوانات لا يدخل أبداً (رأس مال). بيع الحيوان يدخل بنتيجته = سعر البيع − سعر شرائه (ربح أو خسارة تتقاسمها الأثلاث على الجميع)؛
+  // سياسة الأرباح: شراء الحيوانات لا يدخل أبداً (رأس مال). بيع الحيوان يدخل بنتيجته = سعر البيع − سعر شرائه (ربح أو خسارة تتقاسمها الأرباح على الجميع)؛
   // ومن لا سعر شراء له (مولود بالمزرعة) يدخل بسعر البيع كاملاً. نتيجة التبادل تدخل بنفس الطريقة (انظر exchangeResults).
   const byId = Object.fromEntries(animals.map((a) => [a.id, a]));
   const animalSales = [];
@@ -565,7 +550,7 @@ export function salesLedger({ deliveries = [], agreements = [], animalEvents = [
   for (const e of animalEvents) if (e.type === 'sale' && !e.voided)
     rows.push({ id: `a${e.id}`, date: e.date, kind: 'animal', ref: e.tag || '', party: e.buyerName || '', qty: 1, amount: n(e.value), currency: e.currency || 'SYP', description: `بيع حيوان ${e.tag || ''}` });
   for (const t of cashTransactions) if (t.type === 'other_income' && !t.voided)
-    rows.push({ id: `o${t.id}`, date: t.date, kind: 'other', ref: '', party: '', qty: null, amount: n(t.amount), currency: t.currency || 'SYP', description: t.description || 'إيراد آخر' });
+    rows.push({ id: `o${t.id}`, date: t.date, kind: 'other', ref: '', party: '', qty: null, amount: n(t.amount), currency: t.currency || 'SYP', category: t.category || 'other', description: t.description || 'إيراد آخر' });
   return rows.filter((r) => inRange(r.date, from, to) && (!currency || r.currency === currency)).sort((a, b) => a.date.localeCompare(b.date));
 }
 export function salesTotals(rows) {

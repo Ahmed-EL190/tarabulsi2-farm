@@ -6,9 +6,9 @@ import { Card, Table, Badge, Empty, PageHeader, Stat, Modal, money, fmt, today }
 import { useCol, useSettings, useCustomLists, saveRecord, commit, voidRecord } from '../data/db';
 import { payExpense, addExpenseWithPayment, updateExpenseSynced, updateExpensePayment, voidExpensePayment, updateCustomerPayment, voidCustomerPayment, addCustomCategory, transferCash, addOtherIncome, createLoan, repayLoan, finalizeSettlement, partnerMovement, voidExpenseCascade, voidSettlement, voidDistribution, voidCashTransactions, linkExpensesToPartners, updateLedgerEntry, voidLedgerEntry, saveExpenseEdit, updateCashMovement, cashKind } from '../data/ops';
 import { useAuth } from '../data/auth';
-import { countDiff, countAdjustmentTx, periodProfit, monthLabel, isCapitalClosed, capitalOf, stockCosting, allocateProfitByThirds, partnerInvestment, cashBalances, cashFlowSummary, expensePosition, loanPosition, partnerLedger, profitAndLoss, allocateProfit, validateShares, customerPosition, netCustomerBalance, animalPLInputs, findOrphanCash, round2, sumByCurrency } from '../lib/finance';
+import { countDiff, countAdjustmentTx, periodProfit, monthLabel, capitalOf, stockCosting, allocateProfitByHalves, partnerInvestment, cashBalances, cashFlowSummary, expensePosition, loanPosition, partnerLedger, profitAndLoss, allocateProfit, validateShares, customerPosition, netCustomerBalance, animalPLInputs, findOrphanCash, round2, sumByCurrency } from '../lib/finance';
 import { numOf, lightNum } from '../lib/num';
-import { CURRENCIES, METHODS, allExpenseCategories, NEW_CAT, catLabel, CASH_AR, PARTNER_EXPENSE_CATS } from '../lib/constants';
+import { CURRENCIES, METHODS, allExpenseCategories, allIncomeCategories, incomeCatLabel, NEW_CAT, catLabel, CASH_AR, PARTNER_EXPENSE_CATS } from '../lib/constants';
 
 const cur = { name: 'currency', label: 'العملة', type: 'select', options: CURRENCIES, required: true, default: 'SYP' };
 const acct = { name: 'accountId', label: 'الصندوق / الحساب', type: 'rel', col: 'cashAccounts' };
@@ -64,7 +64,7 @@ function CashCount({ accounts, bal }) {
 
 export function Cash() {
   const { user, can } = useAuth();
-  const [tab, setTab] = useState('bal'); const [m, setM] = useState(null); const [ed, setEd] = useState(null);
+  const [tab, setTab] = useState('bal'); const [m, setM] = useState(null); const [ed, setEd] = useState(null); const lists = useCustomLists();
   const allTx = useCol('cashTransactions').rows; const custPays = useCol('customerPayments').rows; const expPays = useCol('expensePayments').rows; const expenses = useCol('expenses').rows; const ledgerRows = useCol('partnerCapitalTransactions').rows;
   const animalsAll = useCol('animals').rows; const eventsAll = useCol('animalEvents').rows; const loansAll = useCol('partnerLoans').rows; const repsAll = useCol('partnerLoanRepayments').rows; const [orphOpen, setOrphOpen] = useState(false); const [orphErr, setOrphErr] = useState('');
   const orphans = findOrphanCash({ cash: allTx, expensePays: expPays, expenses, custPays, animals: animalsAll, ledger: ledgerRows, events: eventsAll });
@@ -80,14 +80,14 @@ export function Cash() {
   const D = { name: 'date', label: 'التاريخ', type: 'date', required: true }, AM = { name: 'amount', label: 'المبلغ', type: 'number', required: true, positive: true }, AC = { ...acct, label: 'الصندوق / الحساب', required: true };
   // كل بيانات الحركة قابلة للتعديل (التاريخ، المبلغ، الصندوق، الطريقة، البيان) وتتزامن معها السجلات المرتبطة
   const edFields = { cust: [D, AM, AC, { name: 'method', label: 'طريقة الدفع', type: 'select', options: METHODS, default: 'cash' }, { name: 'note', label: 'ملاحظة / بيان', type: 'text' }],
-    exp: [D, AM, AC, { name: 'note', label: 'ملاحظة / بيان', type: 'text' }], direct: [D, AM, AC, { name: 'description', label: 'البيان', type: 'text' }],
+    exp: [D, AM, AC, { name: 'note', label: 'ملاحظة / بيان', type: 'text' }], direct: [D, AM, AC, { name: 'category', label: 'بند الإيراد', type: 'select', options: allIncomeCategories(), showIf: () => ed?.type === 'other_income' }, { name: 'description', label: 'البيان', type: 'text' }],
     partner: [D, AM, AC, { name: 'note', label: 'ملاحظة / بيان', type: 'text' }], loan: [D, AM, AC, { name: 'note', label: 'ملاحظة / بيان', type: 'text' }] };
   const ledgerOf = (t) => (t.type === 'loan_received' ? ledgerRows.find((e) => !e.voided && e.type === 'loan_given' && e.loanId === t.loanId) : ledgerRows.find((e) => e.id === t.ledgerEntryId));
   const edDefaults = (t) => { const k = kindOf(t); const base = { date: t.date, amount: t.amount, accountId: t.accountId || '' };
     if (k === 'cust') { const p = custPays.find((x) => x.id === t.customerPaymentId); return { ...base, method: p?.method || t.method || 'cash', note: p?.note || t.description || '' }; }
     if (k === 'exp') { const p = expPays.find((x) => x.id === t.expensePaymentId); return { ...base, note: p?.note || t.description || '' }; }
     if (k === 'partner' || k === 'loan') return { ...base, note: ledgerOf(t)?.note || t.description || '' };
-    return { ...base, description: t.description || '' }; };
+    return { ...base, description: t.description || '', ...(t.type === 'other_income' ? { category: t.category || 'other' } : {}) }; };
   const saveEd = (d) => updateCashMovement(user, ed, d, { custPays, expPays, expenses, ledger: ledgerRows, cash: allTx, loans: loansAll, reps: repsAll, events: eventsAll, animals: animalsAll });
   const voidEd = async (t) => { const why = prompt('سبب الإلغاء؟ (تبقى الحركة في سجل التدقيق)'); if (!why) return; const k = kindOf(t);
     if (k === 'cust') { const p = custPays.find((x) => x.id === t.customerPaymentId); return p ? voidCustomerPayment(user, p, allTx, why) : voidRecord(user, 'cashTransactions', t.id, why); }
@@ -95,7 +95,7 @@ export function Cash() {
     if (k === 'partner' || k === 'loan') { const le = ledgerOf(t); try { return le ? await voidLedgerEntry(user, le, lctx, why) : voidRecord(user, 'cashTransactions', t.id, why); } catch (e) { alert(e.message); return undefined; } }
     return voidRecord(user, 'cashTransactions', t.id, why); };
   const report = { farm: s.farmName, title: 'دفتر الصندوق', from, to, currency: c, columns: [{ key: 'date', label: 'التاريخ', type: 'date' }, { key: 'typeAr', label: 'النوع' }, { key: 'acct', label: 'الحساب' }, { key: 'description', label: 'البيان' }, { key: 'cur', label: 'العملة' }, { key: 'inAmt', label: 'وارد', type: 'money' }, { key: 'outAmt', label: 'صادر', type: 'money' }],
-    rows: shown.filter((t) => t.currency === c).map((t) => ({ ...t, typeAr: CASH_AR[t.type] || t.type, acct: acctName(t.accountId), cur: t.currency, inAmt: t.direction === 'in' ? Number(t.amount) : 0, outAmt: t.direction === 'out' ? Number(t.amount) : 0 })) };
+    rows: shown.filter((t) => t.currency === c).map((t) => ({ ...t, typeAr: t.type === 'other_income' && t.category && t.category !== 'other' ? `إيراد: ${incomeCatLabel(t.category)}` : (CASH_AR[t.type] || t.type), acct: acctName(t.accountId), cur: t.currency, inAmt: t.direction === 'in' ? Number(t.amount) : 0, outAmt: t.direction === 'out' ? Number(t.amount) : 0 })) };
   report.totals = { inAmt: round2(report.rows.reduce((a, r) => a + r.inAmt, 0)), outAmt: round2(report.rows.reduce((a, r) => a + r.outAmt, 0)) };
   return (
     <div>
@@ -128,8 +128,8 @@ export function Cash() {
         cols={() => [{ key: 'name', label: 'الاسم' }, { key: 'kind', label: 'النوع', render: (r) => (r.kind === 'bank' ? 'بنك' : 'صندوق') }]} />}
       <FormModal open={m === 'transfer'} onClose={() => setM(null)} title="تحويل بين حسابين" fields={[{ name: 'date', label: 'التاريخ', type: 'date', required: true }, { name: 'fromAccountId', label: 'من', type: 'rel', col: 'cashAccounts', required: true }, { name: 'toAccountId', label: 'إلى', type: 'rel', col: 'cashAccounts', required: true }, { name: 'amount', label: 'المبلغ', type: 'number', required: true, positive: true }, cur, { name: 'description', label: 'البيان', type: 'text' }]}
         defaults={{ date: today(), currency: 'SYP' }} onSubmit={(d) => { if (d.fromAccountId === d.toAccountId) throw new Error('اختر حسابين مختلفين'); return transferCash(user, d); }} />
-      <FormModal open={m === 'income'} onClose={() => setM(null)} title="إيراد آخر" fields={[{ name: 'date', label: 'التاريخ', type: 'date', required: true }, { ...acct, required: true }, { name: 'amount', label: 'المبلغ', type: 'number', required: true, positive: true }, cur, { name: 'description', label: 'البيان', type: 'text', required: true }]}
-        defaults={{ date: today(), currency: 'SYP' }} onSubmit={(d) => addOtherIncome(user, d)} />
+      <FormModal open={m === 'income'} onClose={() => setM(null)} title="إيراد آخر" fields={[{ name: 'date', label: 'التاريخ', type: 'date', required: true }, { name: 'category', label: 'بند الإيراد', type: 'select', required: true, options: [...allIncomeCategories(), NEW_CAT], default: 'other' }, { name: 'newCategory', label: 'اسم بند الإيراد الجديد', type: 'text', showIf: (v) => v.category === '__new__' }, { ...acct, required: true }, { name: 'amount', label: 'المبلغ', type: 'number', required: true, positive: true }, cur, { name: 'description', label: 'البيان (اختياري — يظهر اسم البند لو تركته فارغاً)', type: 'text' }]}
+        defaults={{ date: today(), currency: 'SYP', category: 'other' }} onSubmit={async (d) => { const { newCategory, ...rest } = d; if (rest.category === '__new__') rest.category = await addCustomCategory(user, 'income', newCategory, lists.income); return addOtherIncome(user, { ...rest, description: String(rest.description || '').trim() || incomeCatLabel(rest.category) }); }} />
     </div>
   );
 }
@@ -257,7 +257,7 @@ function LockBar() {
 }
 
 export function Settlements() {
-  const { user, can } = useAuth(); const s = useSettings();
+  const { user, can } = useAuth(); const s = useSettings(); useCustomLists();
   const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`); const [to, setTo] = useState(today()); const [c, setC] = useState('SYP'); const [err, setErr] = useState(''); const [dist, setDist] = useState(null); const [see, setSee] = useState(null);
   const partners = useCol('partners').rows.filter((p) => !p.voided && p.status !== 'inactive'); const led = useCol('partnerCapitalTransactions').rows; const hist = useCol('settlements').rows.filter((h) => !h.voided);
   const ags = useCol('milkSales').rows, dls = useCol('milkDeliveries').rows, exps = useCol('expenses').rows, epays = useCol('expensePayments').rows, pays = useCol('customerPayments').rows, custs = useCol('customers').rows;
@@ -280,14 +280,14 @@ export function Settlements() {
     const capital = round2(led.filter((e) => ['capital_contribution', 'additional_capital'].includes(e.type) && e.currency === c && !e.voided && e.date <= to).reduce((a, e) => a + Number(e.amount), 0));
     // رأس مال كل شريك = ثمن البقر + المعدات التي دفعها، مرجَّحاً بأيام وجوده في الفترة
     const inv = Object.fromEntries(partners.map((p) => [p.id, capitalOf(p.id, { ledger: led, expenses: exps, animals }, { currency: c, from, to })]));
-    let alloc = null, allocErr = ''; try { if (partners.length) alloc = allocateProfitByThirds(pl.netProfit, partners, Object.fromEntries(Object.entries(inv).map(([k, v]) => [k, v.total])), { capitalClosed: isCapitalClosed(s.capitalClosedFrom, from) }); } catch (e) { allocErr = e.message; }
+    let alloc = null, allocErr = ''; try { if (partners.length) alloc = allocateProfitByHalves(pl.netProfit, partners, Object.fromEntries(Object.entries(inv).map(([k, v]) => [k, v.total]))); } catch (e) { allocErr = e.message; }
     return { pl, recv, custCredit, payable, loanBal, shares, prevDist, capital, alloc, allocErr, inv, unconsumed, capUnit: Object.values(inv)[0]?.unit || c };
-  }, [ags, dls, exps, epays, pays, custs, cash, events, animals, loans, reps, led, partners, from, to, c, asExpense, s.capitalClosedFrom, s.stockCostingMode, stockMv]);
+  }, [ags, dls, exps, epays, pays, custs, cash, events, animals, loans, reps, led, partners, from, to, c, asExpense, s.stockCostingMode, stockMv]);
   const allPartners = useCol('partners').rows; const name = (id) => allPartners.find((p) => p.id === id)?.name || '—';
   const distributedFor = (stId, pid) => round2(led.filter((e) => e.type === 'profit_distribution' && e.settlementId === stId && e.partnerId === pid && !e.voided).reduce((a, e) => a + Number(e.amount), 0));
-  const finalize = async () => { setErr(''); try { if (!confirm('تأكيد اعتماد التسوية؟ سيتم قيد تخصيص الأرباح في دفاتر الشركاء (بدون أي حركة نقدية).')) return; await finalizeSettlement(user, { from, to, currency: c, ...calc.pl, receivables: calc.recv, payables: calc.payable, loanBalances: calc.loanBal, capital: calc.capital, previousDistributions: calc.prevDist, allocBreakdown: calc.alloc.breakdown }, partners, hist, calc.alloc.allocations.map((a) => ({ partnerId: a.partnerId, amount: a.amount, group: a.group, capital: a.capital, ratioPct: a.ratioPct, fromOwnThird: a.fromOwnThird, fromFarmThird: a.fromFarmThird })), s.lockedThrough || ''); } catch (e) { setErr(e.message); } };
+  const finalize = async () => { setErr(''); try { if (!confirm('تأكيد اعتماد التسوية؟ سيتم قيد تخصيص الأرباح في دفاتر الشركاء (بدون أي حركة نقدية).')) return; await finalizeSettlement(user, { from, to, currency: c, ...calc.pl, receivables: calc.recv, payables: calc.payable, loanBalances: calc.loanBal, capital: calc.capital, previousDistributions: calc.prevDist, allocBreakdown: calc.alloc.breakdown }, partners, hist, calc.alloc.allocations.map((a) => ({ partnerId: a.partnerId, amount: a.amount, group: a.group, capital: a.capital, ratioPct: a.ratioPct })), s.lockedThrough || ''); } catch (e) { setErr(e.message); } };
   const lines = [
-    ['إيراد الحليب (التسليمات)', calc.pl.milkRevenue], ['إيرادات أخرى', calc.pl.otherIncome], ['ربح/خسارة بيع المواشي (سعر البيع − سعر الشراء)', calc.pl.animalSales], ['إجمالي الإيراد', calc.pl.revenue, 'b'],
+    ['إيراد الحليب (التسليمات)', calc.pl.milkRevenue], ...((calc.pl.otherIncomeByCat || []).length > 1 || ((calc.pl.otherIncomeByCat || [])[0] && calc.pl.otherIncomeByCat[0].category !== 'other') ? calc.pl.otherIncomeByCat.map((x) => [`إيراد: ${incomeCatLabel(x.category)}`, x.amount]) : [['إيرادات أخرى', calc.pl.otherIncome]]), ['ربح/خسارة بيع المواشي (سعر البيع − سعر الشراء)', calc.pl.animalSales], ['إجمالي الإيراد', calc.pl.revenue, 'b'],
     ['مصروفات التشغيل (كلها — بدون شراء الحيوانات)', calc.pl.operatingExpenses], ['إجمالي المصروفات', calc.pl.totalExpenses, 'b'],
     ...(calc.pl.stockConsumption ? [['يضاف إلى المصروفات: علف/مخزون مستهلك بالمتوسط المرجّح (بدل شرائه)', calc.pl.stockConsumption, 'i']] : []),
     ...(calc.pl.exchangeResult ? [['نتيجة تبادل الحيوانات على المزرعة (ربح +/ خسارة −)', calc.pl.exchangeResult]] : []),
@@ -311,21 +311,18 @@ export function Settlements() {
         <div className="mt-2 text-xs text-slate-500">صافي الربح = كل المبيعات (حليب + حيوانات + أخرى) − كل المصروفات التشغيلية. شراء الحيوانات لا يدخل في الأرباح.</div>
         {calc.unconsumed > 0 && <div className="mt-3 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">مخزون مشترى لم يُستهلك بعد: <b className="num">{fmt(calc.unconsumed)} {c}</b> — لا يدخل الأرباح حتى تسجّل استهلاكه (صادر) من «الأعلاف والمخزون». إن لم تسجّل الاستهلاك بانتظام ستبدو الأرباح أعلى من الحقيقة.</div>}
         {calc.allocErr && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-bold text-amber-800">{calc.allocErr} — حدّد «مجموعة الأرباح» للشريك من صفحة الشركاء.</div>}
-        {s.capitalClosedFrom && from < s.capitalClosedFrom && to >= s.capitalClosedFrom && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-bold text-amber-800">هذه الفترة تمتد عبر تاريخ إغلاق رأس المال ({s.capitalClosedFrom}): تُحسب بالأثلاث لأنها تبدأ قبله. الأفضل أن تقسمها إلى تسويتين: حتى {s.capitalClosedFrom} بالأثلاث، وما بعده بالنصفين.</div>}
         {calc.pl.netProfit < 0 && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-bold text-amber-800">الفترة خاسرة: التخصيص سيُسجَّل بالسالب على حصص الشركاء (خصم من أرصدتهم) ولا يمكن توزيعه نقدياً.</div>}
-        {calc.alloc && <><h4 className="mb-1 mt-4 font-bold">التخصيص المقترح (بالأثلاث)</h4>
-          <div className="mb-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
-            {calc.alloc.breakdown.mode === 'halves' ? <div className="rounded-lg bg-slate-100 p-2 text-xs font-bold text-slate-600 sm:col-span-1">رأس المال مُغلق (من {s.capitalClosedFrom}) — لا ثلث لرأس المال، والربح نصفان.</div> : <div className="rounded-lg bg-emerald-50 p-2 text-emerald-900">① ثلث رأس المال (العجول والمعدات): <b className="num">{fmt(calc.alloc.breakdown.farmThird)}</b><div className="text-xs opacity-80">لمن دفع رأس المال بنسبة ما دفع كل واحد</div></div>}
-            <div className="rounded-lg bg-slate-50 p-2">{calc.alloc.breakdown.mode === 'halves' ? '①' : '②'} {calc.alloc.breakdown.mode === 'halves' ? 'نصف' : 'ثلث'} {calc.alloc.allocations.filter((a) => a.group === 'owners').map((a) => name(a.partnerId)).join(' و')}: <b className="num">{fmt(calc.alloc.breakdown.ownersThird)}</b></div>
-            <div className="rounded-lg bg-slate-50 p-2">{calc.alloc.breakdown.mode === 'halves' ? '②' : '③'} {calc.alloc.breakdown.mode === 'halves' ? 'نصف' : 'ثلث'} {calc.alloc.allocations.filter((a) => a.group === 'side').map((a) => name(a.partnerId)).join(' و') || 'شركاء الربح فقط'}: <b className="num">{fmt(calc.alloc.breakdown.sideThird)}</b></div>
+        {calc.alloc && <><h4 className="mb-1 mt-4 font-bold">التخصيص المقترح (50% / 50%)</h4>
+          <div className="mb-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+            <div className="rounded-lg bg-emerald-50 p-2 text-emerald-900">① نصف {calc.alloc.allocations.filter((a) => a.group === 'owners').map((a) => name(a.partnerId)).join(' و')}: <b className="num">{fmt(calc.alloc.breakdown.ownersHalf)}</b><div className="text-xs opacity-80">يُقسم بينهم بنسبة رأس مال كل واحد (بقر + معدات)</div></div>
+            <div className="rounded-lg bg-slate-50 p-2">② نصف {calc.alloc.allocations.filter((a) => a.group === 'side').map((a) => name(a.partnerId)).join(' و') || 'شركاء الربح فقط'}: <b className="num">{fmt(calc.alloc.breakdown.sideHalf)}</b><div className="text-xs text-slate-500">يُقسم بينهم بالتساوي (25% لكل واحد من إجمالي الربح)</div></div>
           </div>
           <Table rows={calc.alloc.allocations.map((a) => ({ id: a.partnerId, ...a }))} columns={[
             { key: 'n', label: 'الشريك', render: (r) => name(r.partnerId) },
             { key: 'g', label: 'المجموعة', render: (r) => (r.group === 'owners' ? 'ملكية' : 'ربح فقط') },
             { key: 'cap', label: 'رأس ماله (متوسط مرجّح بالأيام)', render: (r) => (r.group === 'owners' ? <span className="num">{fmt(r.capital)}</span> : '—') },
-            { key: 'pct', label: 'نسبته في الثلث', render: (r) => `${r.ratioPct}%` },
-            ...(calc.alloc.breakdown.mode === 'halves' ? [] : [{ key: 'f', label: '① من ثلث رأس المال', render: (r) => (r.group === 'owners' ? <span className="num">{fmt(r.fromFarmThird)}</span> : '—') }]),
-            { key: 'o', label: '② / ③ من ثلثه', render: (r) => <span className="num">{fmt(r.fromOwnThird)}</span> },
+            { key: 'pct', label: 'نسبته داخل نصف مجموعته', render: (r) => `${r.ratioPct}%` },
+            { key: 'tot', label: 'من إجمالي الربح', render: (r) => <span className="num">{calc.pl.netProfit ? `${round2(r.amount / calc.pl.netProfit * 100)}%` : '—'}</span> },
             { key: 'amount', label: 'الحصة', render: (r) => <b className="num">{fmt(r.amount)}</b> }]} />
           {calc.alloc.breakdown.ownersBasis !== 'capital' && <div className="mt-2 rounded-lg bg-amber-50 p-2 text-xs font-bold text-amber-800">لا يوجد رأس مال مسجَّل لشركاء الملكية حتى {to} فالقسمة {calc.alloc.breakdown.ownersBasis === 'ownership' ? 'بحسب نسبة الملكية المسجَّلة' : 'بالتساوي'}. سجّل شراء البقر/المعدات على حساب الشريك لتُحسب النسبة تلقائياً.</div>}
           <div className="mt-2 text-xs text-slate-500">نسبة كل شريك ملكية = رأس ماله ÷ مجموع رأس مال الملاك (حتى نهاية الفترة). رأس المال = ثمن البقر + المعدات التي دفعها من ماله، محسوباً بمتوسط الأيام التي كان فيها داخل الفترة.</div></>}

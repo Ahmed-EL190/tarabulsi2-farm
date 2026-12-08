@@ -60,10 +60,10 @@ export function useSettings() {
   return { farmName: 'مزرعة آل الطرابلسي', currencies: ['SYP', 'USD'], baseCurrency: 'SYP', animalPurchaseAsExpense: true, ...s };
 }
 
-/** القوائم المخصّصة (فئات مصروفات/حيوانات) — تُخزَّن في settings/counters (يكتبها كل من يملك صلاحية الإضافة). */
+/** القوائم المخصّصة (فئات مصروفات/حيوانات/إيرادات) — تُخزَّن في settings/counters (يكتبها كل من يملك صلاحية الإضافة). */
 export function useCustomLists() {
   const { rows } = useCol('settings'); const c = rows.find((r) => r.id === 'counters') || {};
-  const lists = { expense: c.customExpenseCats || [], animal: c.customAnimalCats || [] };
+  const lists = { expense: c.customExpenseCats || [], animal: c.customAnimalCats || [], income: c.customIncomeCats || [] };
   setCustomLists(lists); return lists;
 }
 

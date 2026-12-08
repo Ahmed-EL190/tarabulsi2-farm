@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { Milk, Wheat, TriangleAlert, Truck } from 'lucide-react';
 import { Modal, PageHeader, Empty, Card, fmt, today } from '../components/ui';
 import AnimalPicker from '../components/AnimalPicker';
-import { useCol, saveRecord } from '../data/db';
+import { useCol, saveRecord, commit, nextNumber, newId } from '../data/db';
 import { useAuth } from '../data/auth';
 import { recordAnimalEvent } from '../data/ops';
 import { herdState } from '../lib/finance';
 import { numOf, lightNum } from '../lib/num';
+import { CURRENCIES } from '../lib/constants';
 import { SHIFTS, productionConflict, stockLevel, feedOutError, openAgreements, remainingQty } from '../lib/quickEntry';
 
 const BIG = 'input !py-3 text-lg';
@@ -41,15 +42,27 @@ export function QuickEntry() {
         const a = animals.find((x) => x.id === f.animalId); if (!a) throw new Error('اختر الحيوان'); if (!alive(a)) throw new Error('هذا الحيوان غير موجود ضمن القطيع النشط');
         await recordAnimalEvent(user, { animalId: a.id, tag: a.tag, type: 'death', date: f.date, value: 0, currency: 'SYP', motherId: '', notes: f.notes || '' }, null, null); setDone(`تم تسجيل نفوق ${a.tag}`);
       } else if (task === 'deliver') {
-        const ag = ags.find((x) => x.id === f.agreementId); if (!ag) throw new Error('اختر العميل'); const q = numOf(f.qty); if (!(q > 0)) throw new Error('أدخل كمية أكبر من صفر');
-        const rem = remainingQty(ag, dls); if (q > rem + 0.005) throw new Error(`الكمية أكبر من المتبقي في الاتفاقية (${fmt(rem)} لتر)`);
-        await saveRecord(user, 'milkDeliveries', { agreementId: ag.id, customerId: ag.customerId, date: f.date, qty: q, pricePerLiter: ag.pricePerLiter, currency: ag.currency }); setDone(`تم تسجيل تسليم ${fmt(q)} لتر لـ ${name(ag.customerId)}`);
+        const cu = custs.find((x) => x.id === f.customerId && !x.voided); if (!cu) throw new Error('اختر العميل'); const q = numOf(f.qty); if (!(q > 0)) throw new Error('أدخل كمية أكبر من صفر');
+        const mineAgs = openAgreements(ags.filter((a) => !a.voided && a.customerId === cu.id), dls);
+        const ag = mineAgs.find((x) => x.id === f.agreementId) || (mineAgs.length === 1 ? mineAgs[0] : null);
+        if (mineAgs.length > 1 && !ag) throw new Error('اختر الاتفاقية');
+        if (ag) { // عنده اتفاقية مفتوحة: التسليم عليها بسعرها
+          const rem = remainingQty(ag, dls); if (q > rem + 0.005) throw new Error(`الكمية أكبر من المتبقي في الاتفاقية (${fmt(rem)} لتر)`);
+          await saveRecord(user, 'milkDeliveries', { agreementId: ag.id, customerId: ag.customerId, date: f.date, qty: q, pricePerLiter: ag.pricePerLiter, currency: ag.currency });
+        } else { // بلا اتفاقية مفتوحة: تُنشأ اتفاقية بيع بنفس الكمية مع التسليم (مثل «بيع فوري»)، والدفع يُسجَّل لاحقاً من مبيعات الحليب
+          const price = numOf(f.price); if (!(price > 0)) throw new Error('أدخل سعر اللتر'); const cur = f.currency || 'SYP';
+          const number = await nextNumber('agreement', 'AG'); const id = newId('milkSales');
+          await commit(user, [{ col: 'milkSales', id, data: { customerId: cu.id, date: f.date, agreedQty: q, pricePerLiter: price, currency: cur, number, status: 'open', notes: 'إدخال سريع' } },
+            { col: 'milkDeliveries', data: { agreementId: id, customerId: cu.id, date: f.date, qty: q, pricePerLiter: price, currency: cur } }]);
+        }
+        setDone(`تم تسجيل تسليم ${fmt(q)} لتر لـ ${cu.name}`);
       }
       setTask(null); setErr('');
     } catch (e) { setErr(e.message); }
   };
   const cards = [['prod', 'إنتاج الحليب', 'صباحاً أو مساءً', Milk, 'bg-sky-50 text-sky-800 border-sky-200'], ['feed', 'صرف علف', 'من المخزون', Wheat, 'bg-amber-50 text-amber-800 border-amber-200'], ['deliver', 'تسليم حليب', 'لعميل', Truck, 'bg-emerald-50 text-emerald-800 border-emerald-200'], ['death', 'نفوق حيوان', 'تسجيل نفوق', TriangleAlert, 'bg-rose-50 text-rose-800 border-rose-200']];
-  const agList = openAgreements(ags.filter((a) => !a.voided), dls);
+  const custList = custs.filter((c) => !c.voided).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  const custAgs = f.customerId ? openAgreements(ags.filter((a) => !a.voided && a.customerId === f.customerId), dls) : [];
   if (!can('create')) return <div><PageHeader title="الإدخال السريع" /><Empty title="لا تملك صلاحية الإضافة" /></div>;
   return (<div>
     <PageHeader title="الإدخال السريع" subtitle="أكثر ما تسجّله كل يوم في ضغطتين" />
@@ -71,9 +84,14 @@ export function QuickEntry() {
           <Field label="الكمية المصروفة"><input type="text" inputMode="decimal" dir="ltr" className={BIG} value={f.qty || ''} onChange={(e) => set('qty', lightNum(e.target.value))} /></Field></>}
         {task === 'death' && <Field label="الحيوان النافق"><AnimalPicker animals={animals} value={f.animalId || null} onChange={(v) => set('animalId', v)} filter={alive} autoFocus /></Field>}
         {task === 'deliver' && <>
-          <Field label="العميل (اتفاقية مفتوحة)"><select className={BIG} value={f.agreementId || ''} onChange={(e) => set('agreementId', e.target.value)}><option value="">— اختر —</option>{agList.map((a) => <option key={a.id} value={a.id}>{name(a.customerId)} — {a.number} (المتبقي {fmt(remainingQty(a, dls))} لتر)</option>)}</select></Field>
+          <Field label="العميل"><select className={BIG} value={f.customerId || ''} onChange={(e) => setF((x) => ({ ...x, customerId: e.target.value, agreementId: '' }))}><option value="">— اختر —</option>{custList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          {custAgs.length > 1 && <Field label="الاتفاقية"><select className={BIG} value={f.agreementId || ''} onChange={(e) => set('agreementId', e.target.value)}><option value="">— اختر —</option>{custAgs.map((a) => <option key={a.id} value={a.id}>{a.number} — سعر اللتر {fmt(a.pricePerLiter)} (المتبقي {fmt(remainingQty(a, dls))} لتر)</option>)}</select></Field>}
+          {custAgs.length === 1 && <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">اتفاقية {custAgs[0].number} — سعر اللتر {fmt(custAgs[0].pricePerLiter)} {custAgs[0].currency} (المتبقي {fmt(remainingQty(custAgs[0], dls))} لتر)</div>}
+          {f.customerId && !custAgs.length && <><div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">لا توجد اتفاقية مفتوحة لهذا العميل — سيُسجَّل التسليم كبيع جديد (تُنشأ اتفاقية تلقائياً) والدفع يُسجَّل لاحقاً من «مبيعات الحليب».</div>
+            <div className="grid grid-cols-3 gap-2"><div className="col-span-2"><Field label="سعر اللتر"><input type="text" inputMode="decimal" dir="ltr" className={BIG} value={f.price || ''} onChange={(e) => set('price', lightNum(e.target.value))} /></Field></div>
+              <Field label="العملة"><select className={BIG} value={f.currency || 'SYP'} onChange={(e) => set('currency', e.target.value)}>{CURRENCIES.map(([v]) => <option key={v}>{v}</option>)}</select></Field></div></>}
           <Field label="الكمية (لتر)"><input type="text" inputMode="decimal" dir="ltr" className={BIG} value={f.qty || ''} onChange={(e) => set('qty', lightNum(e.target.value))} /></Field>
-          {!agList.length && <div className="text-sm text-amber-700">لا توجد اتفاقية مفتوحة. تُنشأ من «مبيعات الحليب».</div>}</>}
+          </>}
         {(task === 'death' || task === 'feed') && <Field label="ملاحظة (اختياري)"><input className={BIG} value={f.notes || ''} onChange={(e) => set('notes', e.target.value)} placeholder={task === 'death' ? 'السبب إن عرفته' : ''} /></Field>}
         <div className="grid grid-cols-3 gap-2"><button className="btn btn-ghost !py-3 text-base" onClick={() => setTask(null)}>إلغاء</button><button className="btn btn-primary col-span-2 !py-3 text-lg" onClick={save}>حفظ</button></div>
       </div></Modal>}

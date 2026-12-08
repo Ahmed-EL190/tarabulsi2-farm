@@ -10,7 +10,7 @@ import { addCustomCategory, saveCustomCategories } from '../data/ops';
 import { useAuth } from '../data/auth';
 import { ROLES } from '../lib/permissions';
 import { normNum } from '../lib/num';
-import { CURRENCIES, EXPENSE_CATEGORIES, ANIMAL_CATEGORIES } from '../lib/constants';
+import { CURRENCIES, EXPENSE_CATEGORIES, ANIMAL_CATEGORIES, INCOME_CATEGORIES } from '../lib/constants';
 import { buildOperations, ACTION_AR, ACTION_TONE, AREAS } from '../lib/auditText';
 import { MONTHS_AR } from '../lib/finance';
 import { Pencil, Trash2 } from 'lucide-react';
@@ -62,12 +62,13 @@ function CatSection({ kind, title, hint, base, custom, usedCount, user, canEdit 
   );
 }
 function ListsManager() {
-  const { user, can } = useAuth(); const lists = useCustomLists(); const exps = useCol('expenses').rows.filter((e) => !e.voided); const animals = useCol('animals').rows.filter((x) => !x.voided);
+  const { user, can } = useAuth(); const lists = useCustomLists(); const exps = useCol('expenses').rows.filter((e) => !e.voided); const animals = useCol('animals').rows.filter((x) => !x.voided); const incomes = useCol('cashTransactions').rows.filter((t) => t.type === 'other_income' && !t.voided);
   return (
     <Card title="إدارة القوائم (فئات إضافية)" className="mt-4">
       <p className="mb-3 text-xs text-slate-500">أضف فئات جديدة تظهر مباشرة في القوائم المنسدلة. يمكنك أيضاً إضافتها من نفس الفورم بالاختيار «➕ فئة جديدة…».</p>
       <div className="grid gap-3 lg:grid-cols-2">
         <CatSection kind="expense" title="فئات المصروفات" hint="الفئات المضافة تُحتسب كمصروف تشغيلي في الأرباح." base={EXPENSE_CATEGORIES} custom={lists.expense} usedCount={(id) => exps.filter((e) => e.category === id).length} user={user} canEdit={can('create')} />
+        <CatSection kind="income" title="بنود الإيرادات" hint="بنود الإيرادات الأخرى (غير الحليب وبيع الحيوانات) مثل بيع السماد أو غيره — تظهر في «إيراد آخر» وتُحتسب إيراداً في الأرباح، وتتفصّل بالاسم في التسويات والتقارير." base={INCOME_CATEGORIES} custom={lists.income} usedCount={(id) => incomes.filter((t) => (t.category || 'other') === id).length} user={user} canEdit={can('create')} />
         <CatSection kind="animal" title="فئات الحيوانات" hint="تظهر عند إضافة/تعديل الحيوان وفي التقارير." base={ANIMAL_CATEGORIES} custom={lists.animal} usedCount={(id) => animals.filter((x) => x.category === id).length} user={user} canEdit={can('create')} />
       </div>
     </Card>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { profitAndLoss, animalPLInputs, animalResultInfo, capitalOf, stockCosting, allocateProfitByThirds } from '../src/lib/finance.js';
+import { profitAndLoss, animalPLInputs, animalResultInfo, capitalOf, stockCosting, allocateProfitByHalves } from '../src/lib/finance.js';
 
 describe('نفوق الحيوان يدخل الأرباح', () => {
   const animals = [{ id: 'a', acquisitionCost: 5000, currency: 'SYP' }, { id: 'b' }, { id: 'c', acquisitionCost: 100, voided: true }];
@@ -9,9 +9,9 @@ describe('نفوق الحيوان يدخل الأرباح', () => {
     const pl = profitAndLoss({ ...ap, from: '2026-01-01', to: '2026-12-31' }); expect(pl.deathLoss).toBe(-5000); expect(pl.netProfit).toBe(-5000);
   });
   it('بيانات الحيوان النافق: نتيجة سالبة بسعر شرائه', () => { expect(animalResultInfo(animals[0], ev)).toMatchObject({ kind: 'death', result: -5000 }); });
-  it('الخسارة تتقاسمها الأثلاث على الجميع', () => {
+  it('الخسارة تتقاسمها الحصص على الجميع (نصفان)', () => {
     const P = [{ id: 'w', ownershipPct: 50, profitSharePct: 0 }, { id: 'a', ownershipPct: 50, profitSharePct: 0 }, { id: 'g', ownershipPct: 0, profitSharePct: 50 }, { id: 's', ownershipPct: 0, profitSharePct: 50 }];
-    const r = allocateProfitByThirds(-900, P, { w: 6000, a: 4000 }); expect(r.allocations.find((x) => x.partnerId === 'g').amount).toBe(-150); expect(r.allocations.find((x) => x.partnerId === 'w').amount).toBe(-360);
+    const r = allocateProfitByHalves(-900, P, { w: 6000, a: 4000 }); expect(r.allocations.find((x) => x.partnerId === 'g').amount).toBe(-225); expect(r.allocations.find((x) => x.partnerId === 'w').amount).toBe(-270);
   });
 });
 
